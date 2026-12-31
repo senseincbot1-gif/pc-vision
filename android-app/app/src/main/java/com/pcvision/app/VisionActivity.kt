@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.util.Size
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.TextView
@@ -34,6 +35,8 @@ class VisionActivity : AppCompatActivity() {
     private lateinit var btnCinema: TextView
     private lateinit var btnCamFlip: TextView
     private lateinit var btnLock: TextView
+    private lateinit var btnPointer: TextView
+    private lateinit var btnGlass: TextView
 
     private val state = VrControlState()
     private val camExecutor = Executors.newSingleThreadExecutor()
@@ -53,7 +56,9 @@ class VisionActivity : AppCompatActivity() {
     private var touchStartY = 0f
     private var touchStartWinX = 0f
     private var touchStartWinY = 0f
-    private var touchStartWinW = 0.78f
+    private var touchStartWinW = 0.66f
+
+    private val dragLockThresholdMs = 300L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,13 +71,16 @@ class VisionActivity : AppCompatActivity() {
         btnCinema = findViewById(R.id.btnCinema)
         btnCamFlip = findViewById(R.id.btnCamFlip)
         btnLock = findViewById(R.id.btnLock)
+        btnPointer = findViewById(R.id.btnPointer)
+        btnGlass = findViewById(R.id.btnGlass)
 
         val server = intent.getStringExtra("server") ?: "192.168.43.100:8765"
         state.vrStereoMode = intent.getBooleanExtra("vr_mode", false)
         state.useFrontCamera = intent.getBooleanExtra("front_cam", true)
         state.cinemaMode = intent.getBooleanExtra("cinema", false)
-        val gyroEnabled = intent.getBooleanExtra("gyro_enabled", false)
+        val gyroEnabled = intent.getBooleanExtra("gyro_enabled", true)
         state.headLockEnabled = !gyroEnabled
+        state.trackpadMode = intent.getBooleanExtra("trackpad_mode", true)
         visionView.state = state
 
         updateHudLabels()
@@ -135,6 +143,18 @@ class VisionActivity : AppCompatActivity() {
             visionView.invalidate()
         }
 
+        btnPointer.setOnClickListener {
+            state.trackpadMode = !state.trackpadMode
+            updateHudLabels()
+            visionView.invalidate()
+        }
+
+        btnGlass.setOnClickListener {
+            state.cycleOpacity()
+            updateHudLabels()
+            visionView.invalidate()
+        }
+
         btnLock.setOnClickListener {
             state.headLockEnabled = !state.headLockEnabled
             if (state.headLockEnabled) {
@@ -188,12 +208,27 @@ class VisionActivity : AppCompatActivity() {
         btnMode.text = if (state.vrStereoMode) "VR" else "AR"
         btnCinema.text = if (state.cinemaMode) "Cinema" else "Room"
         btnCamFlip.text = if (state.useFrontCamera) "Front" else "Back"
+        btnGlass.text = "${(state.windowOpacity * 100).toInt()}%"
+        if (state.trackpadMode) {
+            btnPointer.text = "Track"
+            btnPointer.setTextColor(Color.parseColor("#38BDF8"))
+        } else {
+            btnPointer.text = "Direct"
+            btnPointer.setTextColor(Color.parseColor("#FBBF24"))
+        }
         if (state.headLockEnabled) {
             btnLock.text = "Fixed"
-            btnLock.setTextColor(Color.parseColor("#22C55E"))
-        } else {
-            btnLock.text = "Gyro"
             btnLock.setTextColor(Color.parseColor("#FBBF24"))
+        } else {
+            btnLock.text = "Smooth"
+            btnLock.setTextColor(Color.parseColor("#22C55E"))
+        }
+    }
+
+    private fun vibrateClick(strong: Boolean = false) {
+        visionView.post {
+            val flag = if (strong) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.KEYBOARD_TAP
+            visionView.performHapticFeedback(flag)
         }
     }
 
@@ -205,22 +240,23 @@ class VisionActivity : AppCompatActivity() {
             state.wasPinching = false
             state.wasRightPinching = false
             state.isDraggingPc = false
+            state.dragHoldProgress = 0f
             state.activeTarget = GestureTarget.NONE
             return
         }
 
-        // Convert camera-normalized cursor to exact viewport-normalized coords (fixes 20:9 alignment!)
-        visionView.mapCamToViewport(snap.cursorX, snap.cursorY, state, tmpViewPt)
+        visionView.mapHandCursorToPointer(snap.cursorX, snap.cursorY, state, tmpViewPt)
         val cx = tmpViewPt.x
         val cy = tmpViewPt.y
+        state.virtualCursorX = cx
+        state.virtualCursorY = cy
 
         visionView.computeNormalizedWindowRect(state, tmpScreen, tmpMove, tmpResize)
 
-        // Comfortable hit padding for mid-air hand interaction
         val moveHit = RectF(tmpMove).apply { inset(-0.04f, -0.05f) }
         val resizeHit = RectF(tmpResize).apply { inset(-0.05f, -0.05f) }
 
-        // Peace sign air scrolling
+        // Peace sign air scroll
         if (snap.isScrollPose) {
             if (state.isDraggingPc) {
                 streamClient?.sendUp(0.5f, 0.5f)
@@ -229,19 +265,21 @@ class VisionActivity : AppCompatActivity() {
             if (kotlin.math.abs(snap.scrollDelta) > 0.08f) {
                 streamClient?.sendScroll(snap.scrollDelta)
             }
+            state.dragHoldProgress = 0f
             state.activeTarget = GestureTarget.NONE
             state.wasPinching = false
             state.wasRightPinching = false
             return
         }
 
-        // Thumb + Middle pinch -> Right click (once per pinch)
+        // Thumb + Middle pinch -> Right click
         if (snap.isRightPinching && !state.wasRightPinching) {
             if (tmpScreen.contains(cx, cy) && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
                 val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
                 val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
                 streamClient?.sendRightClick(px, py)
                 state.triggerClickFlash(cx, cy, rightClick = true)
+                vibrateClick(strong = true)
             }
             state.wasRightPinching = true
             return
@@ -251,9 +289,9 @@ class VisionActivity : AppCompatActivity() {
         val now = SystemClock.elapsedRealtime()
 
         if (snap.isPinching && !state.wasPinching) {
-            // Left pinch started
             state.pinchStartTimeMs = now
             state.isDraggingPc = false
+            state.dragHoldProgress = 0f
             state.dragStartCursorX = cx
             state.dragStartCursorY = cy
             state.dragStartWinX = state.winOffsetX
@@ -267,7 +305,6 @@ class VisionActivity : AppCompatActivity() {
                 else -> state.activeTarget = GestureTarget.NONE
             }
         } else if (snap.isPinching && state.wasPinching) {
-            // Holding pinch
             when (state.activeTarget) {
                 GestureTarget.MOVE_BAR -> {
                     state.winOffsetX = (state.dragStartWinX + (cx - state.dragStartCursorX)).coerceIn(-0.45f, 0.45f)
@@ -281,15 +318,23 @@ class VisionActivity : AppCompatActivity() {
                     if (tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
                         val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
                         val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
+                        val heldMs = now - state.pinchStartTimeMs
                         val moved = kotlin.math.hypot(
                             (cx - state.dragStartCursorX).toDouble(),
                             (cy - state.dragStartCursorY).toDouble()
                         )
-                        // Enter drag only after holding > 240ms AND moving slightly -> crisp clicks!
-                        if (!state.isDraggingPc && (now - state.pinchStartTimeMs > 240L || moved > 0.025)) {
-                            state.isDraggingPc = true
-                            streamClient?.sendDown(px, py)
-                        } else if (state.isDraggingPc) {
+                        if (!state.isDraggingPc) {
+                            state.dragHoldProgress = (heldMs.toFloat() / dragLockThresholdMs.toFloat()).coerceIn(0f, 1f)
+                            if (heldMs >= dragLockThresholdMs || moved > 0.035) {
+                                state.isDraggingPc = true
+                                state.dragHoldProgress = 1f
+                                // Anchor drag start cleanly at original pinch point
+                                val ax = ((state.dragStartCursorX - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
+                                val ay = ((state.dragStartCursorY - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
+                                streamClient?.sendDown(ax, ay)
+                                vibrateClick(strong = true)
+                            }
+                        } else {
                             streamClient?.sendMove(px, py)
                         }
                     }
@@ -297,24 +342,24 @@ class VisionActivity : AppCompatActivity() {
                 GestureTarget.NONE -> Unit
             }
         } else if (!snap.isPinching && state.wasPinching) {
-            // Left pinch released
             if (state.activeTarget == GestureTarget.PC_SCREEN && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
                 val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
                 val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
                 if (state.isDraggingPc) {
                     streamClient?.sendUp(px, py)
                 } else {
-                    // Quick pinch -> crisp left click at anchor location!
                     val ax = ((state.dragStartCursorX - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
                     val ay = ((state.dragStartCursorY - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
                     streamClient?.sendClick(ax, ay)
                     state.triggerClickFlash(state.dragStartCursorX, state.dragStartCursorY, rightClick = false)
+                    vibrateClick(strong = false)
                 }
             }
             state.isDraggingPc = false
+            state.dragHoldProgress = 0f
             state.activeTarget = GestureTarget.NONE
         } else {
-            // Hovering
+            state.dragHoldProgress = 0f
             if (tmpScreen.contains(cx, cy) && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
                 val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
                 val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)

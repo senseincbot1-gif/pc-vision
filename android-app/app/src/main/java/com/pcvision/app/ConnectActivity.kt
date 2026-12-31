@@ -33,6 +33,7 @@ class ConnectActivity : AppCompatActivity() {
     private lateinit var swFrontCam: MaterialSwitch
     private lateinit var swCinema: MaterialSwitch
     private lateinit var swGyro: MaterialSwitch
+    private lateinit var swTrackpad: MaterialSwitch
     private lateinit var tvPermStatus: TextView
 
     private val prefs by lazy { getSharedPreferences("pcvision_prefs", MODE_PRIVATE) }
@@ -61,6 +62,7 @@ class ConnectActivity : AppCompatActivity() {
         swFrontCam = findViewById(R.id.swFrontCam)
         swCinema = findViewById(R.id.swCinema)
         swGyro = findViewById(R.id.swGyro)
+        swTrackpad = findViewById(R.id.swTrackpad)
         tvPermStatus = findViewById(R.id.tvPermStatus)
         val btnConnect: MaterialButton = findViewById(R.id.btnConnect)
 
@@ -68,7 +70,8 @@ class ConnectActivity : AppCompatActivity() {
         swVrMode.isChecked = prefs.getBoolean("vr_mode", false)
         swFrontCam.isChecked = prefs.getBoolean("front_cam", true)
         swCinema.isChecked = prefs.getBoolean("cinema", false)
-        swGyro.isChecked = prefs.getBoolean("gyro_enabled", false)
+        swGyro.isChecked = prefs.getBoolean("gyro_enabled", true)
+        swTrackpad.isChecked = prefs.getBoolean("trackpad_mode", true)
 
         btnFindPc.setOnClickListener { startAutoFind() }
 
@@ -85,6 +88,7 @@ class ConnectActivity : AppCompatActivity() {
                 .putBoolean("front_cam", swFrontCam.isChecked)
                 .putBoolean("cinema", swCinema.isChecked)
                 .putBoolean("gyro_enabled", swGyro.isChecked)
+                .putBoolean("trackpad_mode", swTrackpad.isChecked)
                 .apply()
 
             val hasCam = ContextCompat.checkSelfPermission(
@@ -241,6 +245,7 @@ class ConnectActivity : AppCompatActivity() {
             putExtra("front_cam", swFrontCam.isChecked)
             putExtra("cinema", swCinema.isChecked)
             putExtra("gyro_enabled", swGyro.isChecked)
+            putExtra("trackpad_mode", swTrackpad.isChecked)
         }
         startActivity(intent)
     }

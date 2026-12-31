@@ -17,7 +17,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:letterSpacing="0.12"
-            android:text="PC VISION v2"
+            android:text="PC VISION v3"
             android:textColor="#38BDF8"
             android:textSize="32sp"
             android:textStyle="bold" />
@@ -117,7 +117,15 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="Head Tracking / Gyro (OFF = rock steady)"
+                    android:text="Smooth Stable Gyro (median + deadzone)"
+                    android:textColor="#E2E8F0" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/swTrackpad"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Air Trackpad Mode (hand neeche, full PC control)"
                     android:textColor="#E2E8F0" />
 
                 <com.google.android.material.button.MaterialButton
