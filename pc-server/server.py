@@ -1,8 +1,10 @@
-"""PC Vision Server - Low-latency screen streamer & remote hand-tracking input server.
+"""PC Vision Server v2 - Hotspot-friendly screen streamer & hand-tracking input server.
 
-Streams the PC screen over WebSocket as binary JPEG frames and receives JSON
-pointer/gesture events (move, down, up, click, right_click, scroll, key) from
-the PC Vision Android AR/VR app.
+Improvements in v2:
+- Lists ALL local IPv4 addresses (hotspot, Wi-Fi, Ethernet) so you always pick the right one.
+- UDP auto-discovery responder on port 8766 so the Android app finds this PC with 1 tap.
+- Supports click, double_click, right_click, drag (down/move/up), smooth scroll, key, and text.
+- Clear connection diagnostics & error handling for Windows phone hotspot usage.
 """
 
 from __future__ import annotations
@@ -40,17 +42,39 @@ except ImportError as exc:  # pragma: no cover
 pyautogui.PAUSE = 0
 pyautogui.FAILSAFE = True
 
+DISCOVERY_PORT = 8766
+DISCOVERY_MAGIC = b"PCVISION_DISCOVER"
 
-def get_local_ip() -> str:
-    """Best-effort lookup of this PC's LAN IPv4 address."""
+
+def get_all_local_ips() -> list[str]:
+    """Return all likely LAN/hotspot IPv4 addresses for this PC."""
+    found: list[str] = []
+
+    def add(ip: str) -> None:
+        if not ip or ip.startswith("127.") or ip.startswith("169.254."):
+            return
+        if ip not in found:
+            found.append(ip)
+
+    # Primary route probe
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.connect(("8.8.8.8", 80))
-        return sock.getsockname()[0]
+        add(sock.getsockname()[0])
     except OSError:
-        return "127.0.0.1"
+        pass
     finally:
         sock.close()
+
+    # All host-associated IPv4 interfaces
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            add(info[4][0])
+    except OSError:
+        pass
+
+    return found or ["127.0.0.1"]
 
 
 class StreamState:
@@ -85,9 +109,9 @@ def capture_jpeg(sct: mss.mss, monitor: dict[str, int], max_width: int, quality:
 
 
 def normalized_to_screen(monitor: dict[str, int], nx: float, ny: float) -> tuple[int, int]:
-    """Clamp normalized [0,1] coords slightly away from screen edges to avoid failsafe traps."""
-    cx = max(0.002, min(0.998, float(nx)))
-    cy = max(0.002, min(0.998, float(ny)))
+    """Clamp normalized [0,1] coords slightly away from edges to avoid failsafe traps."""
+    cx = max(0.004, min(0.996, float(nx)))
+    cy = max(0.004, min(0.996, float(ny)))
     x = int(monitor["left"] + cx * monitor["width"])
     y = int(monitor["top"] + cy * monitor["height"])
     return x, y
@@ -122,14 +146,19 @@ def handle_input_event(data: dict[str, Any], state: StreamState, monitor: dict[s
             button = str(data.get("button", "left"))
             pyautogui.click(x=x, y=y, button=button)
 
+        elif event_type == "double_click":
+            x, y = normalized_to_screen(monitor, data.get("x", 0.5), data.get("y", 0.5))
+            pyautogui.doubleClick(x=x, y=y)
+
         elif event_type == "right_click":
             x, y = normalized_to_screen(monitor, data.get("x", 0.5), data.get("y", 0.5))
             pyautogui.click(x=x, y=y, button="right")
 
         elif event_type == "scroll":
-            dy = int(float(data.get("dy", 0)))
-            if dy != 0:
-                pyautogui.scroll(dy * 120)
+            dy = float(data.get("dy", 0))
+            clicks = int(round(dy * 90))
+            if clicks != 0:
+                pyautogui.scroll(clicks)
 
         elif event_type == "key":
             key = str(data.get("key", ""))
@@ -152,9 +181,37 @@ def handle_input_event(data: dict[str, Any], state: StreamState, monitor: dict[s
                 state.monitor_index = max(1, int(data["monitor"]))
 
     except pyautogui.FailSafeException:
-        print("[!] PyAutoGUI failsafe triggered (mouse reached corner). Ignoring event.")
+        print("[!] PyAutoGUI failsafe triggered. Ignoring event.")
     except Exception as exc:
         print(f"[!] Input event error ({event_type}): {exc}")
+
+
+class DiscoveryProtocol(asyncio.DatagramProtocol):
+    """Responds to Android 'Find PC' UDP discovery probes."""
+
+    def __init__(self, ws_port: int) -> None:
+        self.ws_port = ws_port
+        self.transport: asyncio.DatagramTransport | None = None
+        self.hostname = socket.gethostname()
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        self.transport = transport  # type: ignore[assignment]
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        if DISCOVERY_MAGIC in data and self.transport is not None:
+            payload = json.dumps(
+                {
+                    "type": "pc_vision_server",
+                    "port": self.ws_port,
+                    "name": self.hostname,
+                    "ips": get_all_local_ips(),
+                }
+            ).encode("utf-8")
+            try:
+                self.transport.sendto(payload, addr)
+                print(f"[?] Auto-discovery reply sent to {addr[0]}")
+            except OSError:
+                pass
 
 
 async def client_handler(ws: Any, default_state: StreamState) -> None:
@@ -172,7 +229,6 @@ async def client_handler(ws: Any, default_state: StreamState) -> None:
     with mss.mss() as sct:
         monitor = resolve_monitor(sct, state.monitor_index)
 
-        # Send initial metadata so phone knows PC screen aspect ratio.
         await ws.send(
             json.dumps(
                 {
@@ -255,16 +311,22 @@ async def client_handler(ws: Any, default_state: StreamState) -> None:
 
 
 async def run_server(host: str, port: int, state: StreamState) -> None:
-    local_ip = get_local_ip()
-    print("=" * 56)
-    print("  PC Vision Server is READY!")
-    print(f"  Enter this in your Android app:  {local_ip}:{port}")
+    ips = get_all_local_ips()
+    print("=" * 62)
+    print("  PC Vision Server v2 is READY!")
+    print(f"  Listening on: 0.0.0.0:{port}  (UDP discovery: {DISCOVERY_PORT})")
+    print("  Enter ANY of these in your Android app (or tap Find PC):")
+    for ip in ips:
+        tag = "  <-- hotspot/LAN" if ip.startswith(("192.168.", "10.", "172.")) else ""
+        print(f"     {ip}:{port}{tag}")
     print(f"  Stream: max {state.max_width}px | {state.fps} FPS | JPEG Q{state.quality}")
-    print("  Tip: Keep phone & PC on the same Wi-Fi network.")
+    print("  Hotspot note: If phone cannot connect, run start_server.bat")
+    print("  as Administrator once so Windows Firewall allows port 8765/8766.")
     print("  Press Ctrl+C to stop.")
-    print("=" * 56)
+    print("=" * 62)
 
-    stop_future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    loop = asyncio.get_running_loop()
+    stop_future: asyncio.Future[None] = loop.create_future()
 
     def _request_stop(*_: Any) -> None:
         if not stop_future.done():
@@ -276,22 +338,36 @@ async def run_server(host: str, port: int, state: StreamState) -> None:
         except (ValueError, OSError):
             pass
 
+    discovery_transport = None
+    try:
+        discovery_transport, _ = await loop.create_datagram_endpoint(
+            lambda: DiscoveryProtocol(port),
+            local_addr=("0.0.0.0", DISCOVERY_PORT),
+            allow_broadcast=True,
+        )
+    except OSError as exc:
+        print(f"[!] UDP auto-discovery unavailable ({exc}). Manual IP still works.")
+
     async def _handler(ws: Any) -> None:
         await client_handler(ws, state)
 
-    async with websockets.serve(
-        _handler,
-        host,
-        port,
-        max_size=None,
-        ping_interval=10,
-        ping_timeout=10,
-    ):
-        await stop_future
+    try:
+        async with websockets.serve(
+            _handler,
+            host,
+            port,
+            max_size=None,
+            ping_interval=10,
+            ping_timeout=10,
+        ):
+            await stop_future
+    finally:
+        if discovery_transport is not None:
+            discovery_transport.close()
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="PC Vision screen streamer & remote control server")
+    parser = argparse.ArgumentParser(description="PC Vision v2 screen streamer & remote control server")
     parser.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8765, help="WebSocket port (default: 8765)")
     parser.add_argument("--fps", type=int, default=25, help="Target FPS (default: 25)")

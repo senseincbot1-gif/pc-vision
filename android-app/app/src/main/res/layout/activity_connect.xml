@@ -16,11 +16,11 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="PC VISION"
+            android:letterSpacing="0.12"
+            android:text="PC VISION v2"
             android:textColor="#38BDF8"
-            android:textSize="34sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.12" />
+            android:textSize="32sp"
+            android:textStyle="bold" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -29,12 +29,12 @@
             android:gravity="center"
             android:text="@string/subtitle"
             android:textColor="#94A3B8"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
+            android:layout_marginTop="22dp"
             app:cardBackgroundColor="#111827"
             app:cardCornerRadius="20dp"
             app:strokeColor="#2238BDF8"
@@ -66,11 +66,33 @@
                         android:textColor="#F8FAFC" />
                 </com.google.android.material.textfield.TextInputLayout>
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFindPc"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:text="Find PC Automatically (Hotspot / Wi-Fi)"
+                    android:textAllCaps="false"
+                    android:textColor="#38BDF8"
+                    app:cornerRadius="12dp"
+                    app:strokeColor="#5538BDF8" />
+
+                <TextView
+                    android:id="@+id/tvScanStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:gravity="center"
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/swVrMode"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
+                    android:layout_marginTop="14dp"
                     android:text="VR Stereo Mode (Cardboard ke liye)"
                     android:textColor="#E2E8F0" />
 
@@ -78,7 +100,7 @@
                     android:id="@+id/swFrontCam"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="6dp"
                     android:text="Front Camera (bina VR box test ke liye)"
                     android:textColor="#E2E8F0" />
 
@@ -86,15 +108,23 @@
                     android:id="@+id/swCinema"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="6dp"
                     android:text="Cinema Mode (dark virtual background)"
+                    android:textColor="#E2E8F0" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/swGyro"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Head Tracking / Gyro (OFF = rock steady)"
                     android:textColor="#E2E8F0" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnConnect"
                     android:layout_width="match_parent"
                     android:layout_height="54dp"
-                    android:layout_marginTop="20dp"
+                    android:layout_marginTop="18dp"
                     android:text="@string/connect_btn"
                     android:textAllCaps="false"
                     android:textColor="#04101C"
@@ -109,18 +139,18 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
+            android:layout_marginTop="14dp"
             android:gravity="center"
             android:lineSpacingExtra="3dp"
-            android:text="@string/tip_text"
+            android:text="Hotspot Tip: Windows Firewall block kar sakta hai — PC par start_server.bat ko EK BAAR Right-Click → Run as administrator chalao.\n\nGestures: Thumb+Index Pinch = Click/Drag | Thumb+Middle = Right Click | Peace Sign (✌) Up/Down = Scroll"
             android:textColor="#64748B"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
 
         <TextView
             android:id="@+id/tvPermStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:gravity="center"
             android:textColor="#FBBF24"
             android:textSize="12sp"

@@ -3,9 +3,12 @@ package com.pcvision.app
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.PointF
 import android.graphics.RectF
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import android.view.MotionEvent
@@ -30,6 +33,7 @@ class VisionActivity : AppCompatActivity() {
     private lateinit var btnMode: TextView
     private lateinit var btnCinema: TextView
     private lateinit var btnCamFlip: TextView
+    private lateinit var btnLock: TextView
 
     private val state = VrControlState()
     private val camExecutor = Executors.newSingleThreadExecutor()
@@ -42,7 +46,14 @@ class VisionActivity : AppCompatActivity() {
     private val tmpScreen = RectF()
     private val tmpMove = RectF()
     private val tmpResize = RectF()
-    private var lastTouchOnPc = false
+    private val tmpViewPt = PointF()
+
+    private var touchTarget: GestureTarget = GestureTarget.NONE
+    private var touchStartX = 0f
+    private var touchStartY = 0f
+    private var touchStartWinX = 0f
+    private var touchStartWinY = 0f
+    private var touchStartWinW = 0.78f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,28 +65,27 @@ class VisionActivity : AppCompatActivity() {
         btnMode = findViewById(R.id.btnMode)
         btnCinema = findViewById(R.id.btnCinema)
         btnCamFlip = findViewById(R.id.btnCamFlip)
+        btnLock = findViewById(R.id.btnLock)
 
-        val server = intent.getStringExtra("server") ?: "192.168.1.5:8765"
+        val server = intent.getStringExtra("server") ?: "192.168.43.100:8765"
         state.vrStereoMode = intent.getBooleanExtra("vr_mode", false)
         state.useFrontCamera = intent.getBooleanExtra("front_cam", true)
         state.cinemaMode = intent.getBooleanExtra("cinema", false)
+        val gyroEnabled = intent.getBooleanExtra("gyro_enabled", false)
+        state.headLockEnabled = !gyroEnabled
         visionView.state = state
 
         updateHudLabels()
         bindControls()
 
-        // Head tracking (virtual gyro safe)
         headTracker = HeadTracker(this) { yaw, pitch ->
-            state.headYawDeg = yaw
-            state.headPitchDeg = pitch
-            visionView.postInvalidate()
-        }
-        if (headTracker?.hasSensor == false) {
-            state.headYawDeg = 0f
-            state.headPitchDeg = 0f
+            if (!state.headLockEnabled) {
+                state.headYawDeg = yaw
+                state.headPitchDeg = pitch
+                visionView.postInvalidate()
+            }
         }
 
-        // MediaPipe Hand Tracking
         handTracker = HandTracker(
             context = this,
             onResult = { snap ->
@@ -89,7 +99,6 @@ class VisionActivity : AppCompatActivity() {
             }
         )
 
-        // WebSocket PC Screen Stream
         streamClient = PcStreamClient(
             serverAddress = server,
             onFrame = { bmp, fps ->
@@ -110,7 +119,6 @@ class VisionActivity : AppCompatActivity() {
         )
         streamClient?.start()
 
-        // Direct touch fallback (lets you test clicking PC even without hand in frame)
         visionView.onScreenTouch = { action, nx, ny ->
             handleDirectTouch(action, nx, ny)
         }
@@ -124,6 +132,18 @@ class VisionActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.btnRecenter).setOnClickListener {
             headTracker?.recenter()
             state.recenterWindow()
+            visionView.invalidate()
+        }
+
+        btnLock.setOnClickListener {
+            state.headLockEnabled = !state.headLockEnabled
+            if (state.headLockEnabled) {
+                state.headYawDeg = 0f
+                state.headPitchDeg = 0f
+            } else {
+                headTracker?.recenter()
+            }
+            updateHudLabels()
             visionView.invalidate()
         }
 
@@ -145,12 +165,22 @@ class VisionActivity : AppCompatActivity() {
             bindCamera()
         }
 
+        findViewById<TextView>(R.id.btnSmaller).setOnClickListener {
+            state.adjustWindowSize(-0.08f)
+            visionView.invalidate()
+        }
+
+        findViewById<TextView>(R.id.btnBigger).setOnClickListener {
+            state.adjustWindowSize(+0.08f)
+            visionView.invalidate()
+        }
+
         findViewById<TextView>(R.id.btnScrollUp).setOnClickListener {
-            streamClient?.sendScroll(3)
+            streamClient?.sendScroll(3f)
         }
 
         findViewById<TextView>(R.id.btnScrollDown).setOnClickListener {
-            streamClient?.sendScroll(-3)
+            streamClient?.sendScroll(-3f)
         }
     }
 
@@ -158,28 +188,72 @@ class VisionActivity : AppCompatActivity() {
         btnMode.text = if (state.vrStereoMode) "VR" else "AR"
         btnCinema.text = if (state.cinemaMode) "Cinema" else "Room"
         btnCamFlip.text = if (state.useFrontCamera) "Front" else "Back"
+        if (state.headLockEnabled) {
+            btnLock.text = "Fixed"
+            btnLock.setTextColor(Color.parseColor("#22C55E"))
+        } else {
+            btnLock.text = "Gyro"
+            btnLock.setTextColor(Color.parseColor("#FBBF24"))
+        }
     }
 
     private fun processHandGesture(snap: HandSnapshot) {
         if (!snap.detected) {
-            if (state.wasPinching && state.activeTarget == GestureTarget.PC_SCREEN) {
+            if (state.isDraggingPc) {
                 streamClient?.sendUp(0.5f, 0.5f)
             }
             state.wasPinching = false
+            state.wasRightPinching = false
+            state.isDraggingPc = false
             state.activeTarget = GestureTarget.NONE
             return
         }
 
-        visionView.computeNormalizedWindowRect(state, tmpScreen, tmpMove, tmpResize)
-        val cx = snap.cursorX
-        val cy = snap.cursorY
+        // Convert camera-normalized cursor to exact viewport-normalized coords (fixes 20:9 alignment!)
+        visionView.mapCamToViewport(snap.cursorX, snap.cursorY, state, tmpViewPt)
+        val cx = tmpViewPt.x
+        val cy = tmpViewPt.y
 
-        // Pad hit boxes slightly for comfortable hand interaction
-        val moveHit = RectF(tmpMove).apply { inset(-0.03f, -0.04f) }
-        val resizeHit = RectF(tmpResize).apply { inset(-0.04f, -0.04f) }
+        visionView.computeNormalizedWindowRect(state, tmpScreen, tmpMove, tmpResize)
+
+        // Comfortable hit padding for mid-air hand interaction
+        val moveHit = RectF(tmpMove).apply { inset(-0.04f, -0.05f) }
+        val resizeHit = RectF(tmpResize).apply { inset(-0.05f, -0.05f) }
+
+        // Peace sign air scrolling
+        if (snap.isScrollPose) {
+            if (state.isDraggingPc) {
+                streamClient?.sendUp(0.5f, 0.5f)
+                state.isDraggingPc = false
+            }
+            if (kotlin.math.abs(snap.scrollDelta) > 0.08f) {
+                streamClient?.sendScroll(snap.scrollDelta)
+            }
+            state.activeTarget = GestureTarget.NONE
+            state.wasPinching = false
+            state.wasRightPinching = false
+            return
+        }
+
+        // Thumb + Middle pinch -> Right click (once per pinch)
+        if (snap.isRightPinching && !state.wasRightPinching) {
+            if (tmpScreen.contains(cx, cy) && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
+                val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
+                val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
+                streamClient?.sendRightClick(px, py)
+                state.triggerClickFlash(cx, cy, rightClick = true)
+            }
+            state.wasRightPinching = true
+            return
+        }
+        state.wasRightPinching = snap.isRightPinching
+
+        val now = SystemClock.elapsedRealtime()
 
         if (snap.isPinching && !state.wasPinching) {
-            // Pinch just started
+            // Left pinch started
+            state.pinchStartTimeMs = now
+            state.isDraggingPc = false
             state.dragStartCursorX = cx
             state.dragStartCursorY = cy
             state.dragStartWinX = state.winOffsetX
@@ -189,12 +263,7 @@ class VisionActivity : AppCompatActivity() {
             when {
                 resizeHit.contains(cx, cy) -> state.activeTarget = GestureTarget.RESIZE_HANDLE
                 moveHit.contains(cx, cy) -> state.activeTarget = GestureTarget.MOVE_BAR
-                tmpScreen.contains(cx, cy) -> {
-                    state.activeTarget = GestureTarget.PC_SCREEN
-                    val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
-                    val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-                    streamClient?.sendDown(px, py)
-                }
+                tmpScreen.contains(cx, cy) -> state.activeTarget = GestureTarget.PC_SCREEN
                 else -> state.activeTarget = GestureTarget.NONE
             }
         } else if (snap.isPinching && state.wasPinching) {
@@ -202,31 +271,50 @@ class VisionActivity : AppCompatActivity() {
             when (state.activeTarget) {
                 GestureTarget.MOVE_BAR -> {
                     state.winOffsetX = (state.dragStartWinX + (cx - state.dragStartCursorX)).coerceIn(-0.45f, 0.45f)
-                    state.winOffsetY = (state.dragStartWinY + (cy - state.dragStartCursorY)).coerceIn(-0.40f, 0.40f)
+                    state.winOffsetY = (state.dragStartWinY + (cy - state.dragStartCursorY)).coerceIn(-0.42f, 0.42f)
                 }
                 GestureTarget.RESIZE_HANDLE -> {
-                    val deltaW = (cx - state.dragStartCursorX) * 1.6f
-                    state.winWidthFrac = (state.dragStartWinW + deltaW).coerceIn(0.32f, 0.92f)
+                    val deltaW = (cx - state.dragStartCursorX) * 1.55f
+                    state.winWidthFrac = (state.dragStartWinW + deltaW).coerceIn(0.32f, 0.94f)
                 }
                 GestureTarget.PC_SCREEN -> {
                     if (tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
                         val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
                         val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-                        streamClient?.sendMove(px, py)
+                        val moved = kotlin.math.hypot(
+                            (cx - state.dragStartCursorX).toDouble(),
+                            (cy - state.dragStartCursorY).toDouble()
+                        )
+                        // Enter drag only after holding > 240ms AND moving slightly -> crisp clicks!
+                        if (!state.isDraggingPc && (now - state.pinchStartTimeMs > 240L || moved > 0.025)) {
+                            state.isDraggingPc = true
+                            streamClient?.sendDown(px, py)
+                        } else if (state.isDraggingPc) {
+                            streamClient?.sendMove(px, py)
+                        }
                     }
                 }
                 GestureTarget.NONE -> Unit
             }
         } else if (!snap.isPinching && state.wasPinching) {
-            // Pinch released
+            // Left pinch released
             if (state.activeTarget == GestureTarget.PC_SCREEN && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
                 val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
                 val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-                streamClient?.sendUp(px, py)
+                if (state.isDraggingPc) {
+                    streamClient?.sendUp(px, py)
+                } else {
+                    // Quick pinch -> crisp left click at anchor location!
+                    val ax = ((state.dragStartCursorX - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
+                    val ay = ((state.dragStartCursorY - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
+                    streamClient?.sendClick(ax, ay)
+                    state.triggerClickFlash(state.dragStartCursorX, state.dragStartCursorY, rightClick = false)
+                }
             }
+            state.isDraggingPc = false
             state.activeTarget = GestureTarget.NONE
         } else {
-            // Hovering PC screen
+            // Hovering
             if (tmpScreen.contains(cx, cy) && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
                 val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
                 val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
@@ -239,31 +327,63 @@ class VisionActivity : AppCompatActivity() {
 
     private fun handleDirectTouch(action: Int, nx: Float, ny: Float) {
         visionView.computeNormalizedWindowRect(state, tmpScreen, tmpMove, tmpResize)
+        val moveHit = RectF(tmpMove).apply { inset(-0.04f, -0.04f) }
+        val resizeHit = RectF(tmpResize).apply { inset(-0.05f, -0.05f) }
+
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                if (tmpScreen.contains(nx, ny) && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
-                    lastTouchOnPc = true
-                    val px = ((nx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
-                    val py = ((ny - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-                    streamClient?.sendDown(px, py)
-                } else {
-                    lastTouchOnPc = false
+                touchStartX = nx
+                touchStartY = ny
+                touchStartWinX = state.winOffsetX
+                touchStartWinY = state.winOffsetY
+                touchStartWinW = state.winWidthFrac
+
+                touchTarget = when {
+                    resizeHit.contains(nx, ny) -> GestureTarget.RESIZE_HANDLE
+                    moveHit.contains(nx, ny) -> GestureTarget.MOVE_BAR
+                    tmpScreen.contains(nx, ny) -> {
+                        val px = ((nx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
+                        val py = ((ny - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
+                        streamClient?.sendDown(px, py)
+                        state.triggerClickFlash(nx, ny, rightClick = false)
+                        GestureTarget.PC_SCREEN
+                    }
+                    else -> GestureTarget.NONE
                 }
+                state.activeTarget = touchTarget
+                visionView.invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
-                if (lastTouchOnPc && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
-                    val px = ((nx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
-                    val py = ((ny - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-                    streamClient?.sendMove(px, py)
+                when (touchTarget) {
+                    GestureTarget.MOVE_BAR -> {
+                        state.winOffsetX = (touchStartWinX + (nx - touchStartX)).coerceIn(-0.45f, 0.45f)
+                        state.winOffsetY = (touchStartWinY + (ny - touchStartY)).coerceIn(-0.42f, 0.42f)
+                        visionView.invalidate()
+                    }
+                    GestureTarget.RESIZE_HANDLE -> {
+                        val deltaW = (nx - touchStartX) * 1.55f
+                        state.winWidthFrac = (touchStartWinW + deltaW).coerceIn(0.32f, 0.94f)
+                        visionView.invalidate()
+                    }
+                    GestureTarget.PC_SCREEN -> {
+                        if (tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
+                            val px = ((nx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
+                            val py = ((ny - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
+                            streamClient?.sendMove(px, py)
+                        }
+                    }
+                    GestureTarget.NONE -> Unit
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (lastTouchOnPc && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
+                if (touchTarget == GestureTarget.PC_SCREEN && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
                     val px = ((nx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
                     val py = ((ny - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
                     streamClient?.sendUp(px, py)
                 }
-                lastTouchOnPc = false
+                touchTarget = GestureTarget.NONE
+                state.activeTarget = GestureTarget.NONE
+                visionView.invalidate()
             }
         }
     }

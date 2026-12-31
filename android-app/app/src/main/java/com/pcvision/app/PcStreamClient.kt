@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Low-latency WebSocket client that receives binary JPEG frames from pc-server/server.py
- * and sends JSON mouse/keyboard events back to the PC.
+ * and sends JSON mouse/keyboard/scroll events back to the PC.
  */
 class PcStreamClient(
     private val serverAddress: String,
@@ -25,6 +25,7 @@ class PcStreamClient(
     private val onStatus: (connected: Boolean, text: String) -> Unit
 ) {
     private val client = OkHttpClient.Builder()
+        .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(10, TimeUnit.SECONDS)
         .build()
@@ -97,7 +98,7 @@ class PcStreamClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                onStatus(false, "Retry: ${t.message ?: "no PC"}")
+                onStatus(false, "No PC (${t.javaClass.simpleName})")
                 scheduleReconnect()
             }
         })
@@ -112,7 +113,7 @@ class PcStreamClient(
 
     fun sendMove(nx: Float, ny: Float) {
         val now = SystemClock.uptimeMillis()
-        if (now - lastMoveSendMs < 25L) return
+        if (now - lastMoveSendMs < 20L) return
         lastMoveSendMs = now
         sendJson(
             JSONObject()
@@ -152,8 +153,26 @@ class PcStreamClient(
         )
     }
 
-    fun sendScroll(dy: Int) {
-        sendJson(JSONObject().put("type", "scroll").put("dy", dy))
+    fun sendRightClick(nx: Float, ny: Float) {
+        sendJson(
+            JSONObject()
+                .put("type", "right_click")
+                .put("x", nx.toDouble())
+                .put("y", ny.toDouble())
+        )
+    }
+
+    fun sendDoubleClick(nx: Float, ny: Float) {
+        sendJson(
+            JSONObject()
+                .put("type", "double_click")
+                .put("x", nx.toDouble())
+                .put("y", ny.toDouble())
+        )
+    }
+
+    fun sendScroll(dy: Float) {
+        sendJson(JSONObject().put("type", "scroll").put("dy", dy.toDouble()))
     }
 
     private fun sendJson(obj: JSONObject) {

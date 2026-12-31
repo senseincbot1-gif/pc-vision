@@ -10,99 +10,145 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Minimal floating controls (top bar) -->
-    <LinearLayout
-        android:id="@+id/hudControls"
+    <!-- Compact floating controls (top bar) -->
+    <HorizontalScrollView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="10dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:layout_marginTop="8dp"
+        android:scrollbars="none">
 
-        <TextView
-            android:id="@+id/btnBack"
+        <LinearLayout
+            android:id="@+id/hudControls"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_pill_btn"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="6dp"
-            android:text="Back"
-            android:textColor="#F8FAFC"
-            android:textSize="12sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="6dp">
 
-        <TextView
-            android:id="@+id/btnRecenter"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_pill_btn"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="6dp"
-            android:text="Recenter"
-            android:textColor="#F8FAFC"
-            android:textSize="12sp" />
+            <TextView
+                android:id="@+id/btnBack"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_pill_btn"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="Back"
+                android:textColor="#F8FAFC"
+                android:textSize="11.5sp" />
 
-        <TextView
-            android:id="@+id/btnMode"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_pill_btn"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="6dp"
-            android:text="VR"
-            android:textColor="#38BDF8"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            <TextView
+                android:id="@+id/btnRecenter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_pill_btn"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="Center"
+                android:textColor="#F8FAFC"
+                android:textSize="11.5sp" />
 
-        <TextView
-            android:id="@+id/btnCinema"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_pill_btn"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="6dp"
-            android:text="Room"
-            android:textColor="#F8FAFC"
-            android:textSize="12sp" />
+            <TextView
+                android:id="@+id/btnLock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_pill_btn"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="Fixed"
+                android:textColor="#22C55E"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/btnCamFlip"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_pill_btn"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="6dp"
-            android:text="Cam"
-            android:textColor="#F8FAFC"
-            android:textSize="12sp" />
+            <TextView
+                android:id="@+id/btnMode"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_pill_btn"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="AR"
+                android:textColor="#38BDF8"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/btnScrollUp"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="4dp"
-            android:background="@drawable/bg_pill_btn"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="6dp"
-            android:text="▲"
-            android:textColor="#F8FAFC"
-            android:textSize="12sp" />
+            <TextView
+                android:id="@+id/btnCinema"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_pill_btn"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="Room"
+                android:textColor="#F8FAFC"
+                android:textSize="11.5sp" />
 
-        <TextView
-            android:id="@+id/btnScrollDown"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@drawable/bg_pill_btn"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="6dp"
-            android:text="▼"
-            android:textColor="#F8FAFC"
-            android:textSize="12sp" />
-    </LinearLayout>
+            <TextView
+                android:id="@+id/btnCamFlip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_pill_btn"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="Front"
+                android:textColor="#F8FAFC"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/btnSmaller"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="3dp"
+                android:background="@drawable/bg_pill_btn"
+                android:paddingHorizontal="9dp"
+                android:paddingVertical="5dp"
+                android:text="−"
+                android:textColor="#F8FAFC"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnBigger"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_pill_btn"
+                android:paddingHorizontal="9dp"
+                android:paddingVertical="5dp"
+                android:text="+"
+                android:textColor="#F8FAFC"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnScrollUp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="3dp"
+                android:background="@drawable/bg_pill_btn"
+                android:paddingHorizontal="9dp"
+                android:paddingVertical="5dp"
+                android:text="▲"
+                android:textColor="#F8FAFC"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/btnScrollDown"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill_btn"
+                android:paddingHorizontal="9dp"
+                android:paddingVertical="5dp"
+                android:text="▼"
+                android:textColor="#F8FAFC"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
 </FrameLayout>
