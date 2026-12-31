@@ -175,6 +175,14 @@ class PcStreamClient(
         sendJson(JSONObject().put("type", "scroll").put("dy", dy.toDouble()))
     }
 
+    fun sendKey(key: String) {
+        sendJson(JSONObject().put("type", "key").put("key", key))
+    }
+
+    fun sendText(text: String) {
+        sendJson(JSONObject().put("type", "text").put("text", text))
+    }
+
     private fun sendJson(obj: JSONObject) {
         webSocket?.send(obj.toString())
     }

@@ -1,179 +1,489 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#000000"
     android:keepScreenOn="true">
 
+    <!-- Fullscreen AR/VR Canvas (camera + environments + floating PC window + bottom bar + cursor + 2x lens) -->
     <com.pcvision.app.VisionOverlayView
         android:id="@+id/visionView"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Compact floating controls (top bar) -->
-    <HorizontalScrollView
+    <!-- Top Floating Glass Status Pill (Time • Battery% • Temp°C • Status) -->
+    <TextView
+        android:id="@+id/tvTopPill"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="8dp"
-        android:scrollbars="none">
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_glass_pill"
+        android:paddingHorizontal="18dp"
+        android:paddingVertical="7dp"
+        android:text="--:--  •  --%  •  --°C  •  Connecting..."
+        android:textColor="#E5E7EB"
+        android:textSize="12sp" />
 
-        <LinearLayout
-            android:id="@+id/hudControls"
+    <!-- Left Floating Vertical Glass Dock (Vision Pro style!) -->
+    <LinearLayout
+        android:id="@+id/leftDock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_vertical|start"
+        android:layout_marginStart="14dp"
+        android:background="@drawable/bg_glass_pill"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="10dp">
+
+        <TextView
+            android:id="@+id/dockShortcuts"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_circle_btn"
+            android:gravity="center"
+            android:text="⊞"
+            android:textColor="#F8FAFC"
+            android:textSize="17sp" />
+
+        <TextView
+            android:id="@+id/dockEnvs"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_circle_btn"
+            android:gravity="center"
+            android:text="⛰"
+            android:textColor="#F8FAFC"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/dockSettings"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_circle_btn"
+            android:gravity="center"
+            android:text="⚙"
+            android:textColor="#F8FAFC"
+            android:textSize="17sp" />
+
+        <TextView
+            android:id="@+id/dockExit"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/bg_circle_btn"
+            android:gravity="center"
+            android:text="↪"
+            android:textColor="#FCA5A5"
+            android:textSize="17sp" />
+    </LinearLayout>
+
+    <!-- Floating Panel: ENVIRONMENTS (Lake / Moon / Dunes / Real world + Blend) -->
+    <LinearLayout
+        android:id="@+id/panelEnvs"
+        android:layout_width="310dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_glass_card"
+        android:orientation="vertical"
+        android:padding="16dp"
+        android:visibility="gone">
+
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:text="Environments"
+            android:textColor="#F8FAFC"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/envLake"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="Lake"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/envMoon"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="Moon"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/envDunes"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="Dunes"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/envReal"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="• Real world"
+                android:textColor="#38BDF8"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_glass_pill"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="6dp">
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp">
 
             <TextView
-                android:id="@+id/btnBack"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="9dp"
-                android:paddingVertical="5dp"
-                android:text="Back"
-                android:textColor="#F8FAFC"
-                android:textSize="11sp" />
+                android:layout_weight="1"
+                android:text="Blend"
+                android:textColor="#CBD5E1"
+                android:textSize="13sp" />
 
             <TextView
-                android:id="@+id/btnRecenter"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="9dp"
-                android:paddingVertical="5dp"
-                android:text="Center"
-                android:textColor="#F8FAFC"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/btnPointer"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="9dp"
-                android:paddingVertical="5dp"
-                android:text="Track"
-                android:textColor="#38BDF8"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnGlass"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="9dp"
-                android:paddingVertical="5dp"
-                android:text="80%"
-                android:textColor="#A7F3D0"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/btnLock"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="9dp"
-                android:paddingVertical="5dp"
-                android:text="Smooth"
-                android:textColor="#22C55E"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnMode"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="9dp"
-                android:paddingVertical="5dp"
-                android:text="AR"
-                android:textColor="#38BDF8"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnCinema"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="9dp"
-                android:paddingVertical="5dp"
-                android:text="Room"
-                android:textColor="#F8FAFC"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/btnCamFlip"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="9dp"
-                android:paddingVertical="5dp"
-                android:text="Front"
-                android:textColor="#F8FAFC"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/btnSmaller"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="3dp"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="5dp"
+                android:id="@+id/btnBlendMinus"
+                android:layout_width="32dp"
+                android:layout_height="30dp"
+                android:background="@drawable/bg_circle_btn"
+                android:gravity="center"
                 android:text="−"
-                android:textColor="#F8FAFC"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
 
             <TextView
-                android:id="@+id/btnBigger"
-                android:layout_width="wrap_content"
+                android:id="@+id/tvBlendVal"
+                android:layout_width="48dp"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="5dp"
+                android:gravity="center"
+                android:text="0%"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btnBlendPlus"
+                android:layout_width="32dp"
+                android:layout_height="30dp"
+                android:background="@drawable/bg_circle_btn"
+                android:gravity="center"
                 android:text="+"
-                android:textColor="#F8FAFC"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnScrollUp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="3dp"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="5dp"
-                android:text="▲"
-                android:textColor="#F8FAFC"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/btnScrollDown"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_pill_btn"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="5dp"
-                android:text="▼"
-                android:textColor="#F8FAFC"
-                android:textSize="11sp" />
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
         </LinearLayout>
-    </HorizontalScrollView>
+    </LinearLayout>
+
+    <!-- Floating Panel: SETTINGS (Vision Pro style switches!) -->
+    <ScrollView
+        android:id="@+id/panelSettings"
+        android:layout_width="320dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_glass_card"
+        android:padding="16dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swSetGaze"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Gaze to select (dwell ring)"
+                android:textColor="#F1F5F9"
+                android:textSize="13sp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swSetVolume"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Volume keys click (Up=L / Dn=R)"
+                android:textColor="#F1F5F9"
+                android:textSize="13sp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swSetHand"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Hand tracking (pinch)"
+                android:textColor="#F1F5F9"
+                android:textSize="13sp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swSetTrackpad"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Pointer follows hand (Trackpad)"
+                android:textColor="#F1F5F9"
+                android:textSize="13sp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swSetZoom"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="2x Zoom bubble on cursor"
+                android:textColor="#F1F5F9"
+                android:textSize="13sp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swSetGyro"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Smooth stable gyro"
+                android:textColor="#F1F5F9"
+                android:textSize="13sp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swSetFrontCam"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Front camera"
+                android:textColor="#F1F5F9"
+                android:textSize="13sp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swSetVr"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="VR headset view (side-by-side)"
+                android:textColor="#F1F5F9"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Screen Glass"
+                    android:textColor="#CBD5E1"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnOpacityMinus"
+                    android:layout_width="32dp"
+                    android:layout_height="28dp"
+                    android:background="@drawable/bg_circle_btn"
+                    android:gravity="center"
+                    android:text="−"
+                    android:textColor="#FFFFFF" />
+
+                <TextView
+                    android:id="@+id/tvOpacityVal"
+                    android:layout_width="48dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="90%"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnOpacityPlus"
+                    android:layout_width="32dp"
+                    android:layout_height="28dp"
+                    android:background="@drawable/bg_circle_btn"
+                    android:gravity="center"
+                    android:text="+"
+                    android:textColor="#FFFFFF" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnSetRecenter"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="Recenter Window"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- Floating Panel: PC SHORTCUTS & QUICK TYPE -->
+    <LinearLayout
+        android:id="@+id/panelShortcuts"
+        android:layout_width="320dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_glass_card"
+        android:orientation="vertical"
+        android:padding="16dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:text="PC Quick Controls"
+            android:textColor="#F8FAFC"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnKeyRightClick"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="Right Click"
+                android:textColor="#FBBF24"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnKeyDoubleClick"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="Double Click"
+                android:textColor="#38BDF8"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnKeySpace"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="Space"
+                android:textColor="#F1F5F9"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnKeyEnter"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="Enter"
+                android:textColor="#F1F5F9"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnKeyEsc"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="Esc"
+                android:textColor="#F1F5F9"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnKeyBack"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="⌫"
+                android:textColor="#F1F5F9"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etQuickType"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill"
+                android:hint="Type on PC..."
+                android:inputType="text"
+                android:paddingHorizontal="14dp"
+                android:singleLine="true"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#64748B"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btnSendText"
+                android:layout_width="64dp"
+                android:layout_height="40dp"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center"
+                android:text="Send"
+                android:textColor="#22C55E"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
 
 </FrameLayout>

@@ -17,14 +17,27 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
 
+enum class WindowBarAction {
+    NONE,
+    CLOSE,
+    BACK,
+    RECENTER,
+    DRAG_BAR,
+    SMALLER,
+    BIGGER,
+    SCROLL_DOWN,
+    SCROLL_UP,
+    RESIZE_ARC,
+    PC_SCREEN
+}
+
 /**
- * v3 AR/VR Canvas renderer:
- * - Translucent Glass PC window (60% / 80% / 100%) so your real hand shows through!
- * - High-contrast hand skeleton (dark outline + glowing cyan/white bones) ALWAYS visible on top
- * - Thumb-to-index pinch line that lights up green as fingers come together
- * - Air Trackpad subtle zone guide at bottom (keep hand in clear camera view, control full PC!)
- * - Animated Drag-Lock arc around cursor while holding pinch
- * - Gentle, clamped ultra-stable gyro parallax (never flies off-screen!)
+ * v4 Apple Vision Pro-inspired AR/VR Canvas renderer:
+ * - Crossfades live camera feed with procedural Lake / Moon / Dunes environments
+ * - Translucent glass PC screen + curved white corner resize arc
+ * - Floating circular bottom bar: [x] [<] [o] [===drag===] [-] [+] [v] [^]
+ * - 2x Cursor Magnifier bubble for effortless clicking of tiny Windows buttons
+ * - High-contrast hand skeleton + Auto-Dwell circular progress ring + Click ripple
  */
 class VisionOverlayView @JvmOverloads constructor(
     context: Context,
@@ -34,74 +47,75 @@ class VisionOverlayView @JvmOverloads constructor(
     var state: VrControlState? = null
     var onScreenTouch: ((action: Int, nx: Float, ny: Float) -> Unit)? = null
 
+    private val envRenderer = EnvironmentRenderer()
+
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pcBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#66000000")
+        color = Color.parseColor("#88000000")
         style = Paint.Style.FILL
     }
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#9938BDF8")
+        color = Color.parseColor("#55FFFFFF")
         style = Paint.Style.STROKE
-        strokeWidth = 3f
-    }
-    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#BB0F172A")
-        style = Paint.Style.FILL
-    }
-    private val barTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#CBD5E1")
-        textSize = 15f
-        textAlign = Paint.Align.CENTER
-    }
-    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#DD38BDF8")
-        style = Paint.Style.FILL
-    }
-    private val handleActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FF22C55E")
-        style = Paint.Style.FILL
-    }
-    private val handleIconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#04101C")
-        textSize = 20f
-        textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
+        strokeWidth = 2.5f
     }
     private val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#CC0B1120")
         style = Paint.Style.FILL
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E2E8F0")
+        color = Color.parseColor("#F1F5F9")
         textSize = 26f
         textAlign = Paint.Align.CENTER
     }
     private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#94A3B8")
-        textSize = 18f
+        textSize = 17f
         textAlign = Paint.Align.CENTER
     }
-    private val hudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E2E8F0")
-        textSize = 18f
-        textAlign = Paint.Align.LEFT
-    }
-    private val hudBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#99090D16")
+
+    // Bottom floating Vision Pro bar paints
+    private val btnCirclePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#C4161A24")
         style = Paint.Style.FILL
     }
+    private val btnCircleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#38FFFFFF")
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f
+    }
+    private val btnIconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E5E7EB")
+        textSize = 20f
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+    private val dragPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E6FFFFFF")
+        style = Paint.Style.FILL
+    }
+    private val dragPillActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FF22C55E")
+        style = Paint.Style.FILL
+    }
+    private val cornerArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E6FFFFFF")
+        style = Paint.Style.STROKE
+        strokeWidth = 5f
+        strokeCap = Paint.Cap.ROUND
+    }
 
-    // High-contrast hand rendering (clearly visible ON TOP of bright or dark PC screens!)
+    // High-contrast hand rendering
     private val boneHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#AA000000")
-        strokeWidth = 7f
+        strokeWidth = 6.5f
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
     private val bonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#EE38BDF8")
-        strokeWidth = 3.5f
+        strokeWidth = 3.2f
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
@@ -115,21 +129,29 @@ class VisionOverlayView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FFFFFFFF")
+        color = Color.WHITE
         style = Paint.Style.FILL
     }
     private val tipAccentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#FF38BDF8")
         style = Paint.Style.FILL
     }
+
+    // Cursor + Dwell ring + Drag lock arc
     private val cursorHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#AA000000")
+        color = Color.parseColor("#BB000000")
         style = Paint.Style.STROKE
-        strokeWidth = 8f
+        strokeWidth = 7.5f
     }
     private val cursorRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 4.5f
+        strokeWidth = 4f
+    }
+    private val dwellArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FF38BDF8")
+        style = Paint.Style.STROKE
+        strokeWidth = 5f
+        strokeCap = Paint.Cap.ROUND
     }
     private val dragArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#FF22C55E")
@@ -140,48 +162,65 @@ class VisionOverlayView @JvmOverloads constructor(
     private val cursorFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
-    private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#DD0F172A")
-        style = Paint.Style.FILL
-    }
-    private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F8FAFC")
-        textSize = 16f
-        textAlign = Paint.Align.LEFT
-        isFakeBoldText = true
-    }
-    private val zonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#4438BDF8")
-        style = Paint.Style.STROKE
-        strokeWidth = 2.5f
-        pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
-    }
-    private val zoneTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#88CBD5E1")
-        textSize = 14f
-        textAlign = Paint.Align.CENTER
-    }
     private val flashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 5f
     }
-    private val dividerPaint = Paint().apply {
-        color = Color.BLACK
-        strokeWidth = 6f
+
+    // 2x Zoom lens bubble
+    private val lensBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#EE0B1120")
+        style = Paint.Style.FILL
+    }
+    private val lensStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#CCFFFFFF")
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
+    private val crosshairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#DD22C55E")
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+    }
+
+    // Subtle trackpad zone
+    private val zonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#38FFFFFF")
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        pathEffect = DashPathEffect(floatArrayOf(10f, 10f), 0f)
+    }
+    private val zoneTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#77E2E8F0")
+        textSize = 13f
+        textAlign = Paint.Align.CENTER
     }
 
     private val clipPath = Path()
+    private val lensClipPath = Path()
     private val screenRect = RectF()
-    private val moveBarRect = RectF()
-    private val resizeRect = RectF()
+    private val dragPillRect = RectF()
+    private val resizeArcRect = RectF()
     private val shadowRect = RectF()
-    private val badgeRect = RectF()
     private val zoneRect = RectF()
     private val arcRect = RectF()
     private val srcRect = Rect()
     private val dstRect = RectF()
     private val tmpPt = PointF()
     private val tmpPt2 = PointF()
+
+    // Cached bottom bar button hit rects (normalized in viewport [0..1])
+    private val btnRects = HashMap<WindowBarAction, RectF>()
+    private val barOrder = arrayOf(
+        WindowBarAction.CLOSE to "×",
+        WindowBarAction.BACK to "‹",
+        WindowBarAction.RECENTER to "↻",
+        WindowBarAction.DRAG_BAR to "",
+        WindowBarAction.SMALLER to "−",
+        WindowBarAction.BIGGER to "+",
+        WindowBarAction.SCROLL_DOWN to "↓",
+        WindowBarAction.SCROLL_UP to "↑"
+    )
 
     private val handConnections = arrayOf(
         0 to 1, 1 to 2, 2 to 3, 3 to 4,
@@ -192,7 +231,7 @@ class VisionOverlayView @JvmOverloads constructor(
         0 to 17
     )
 
-    private var cinemaShader: LinearGradient? = null
+    private var darkFallbackShader: LinearGradient? = null
     private var lastShaderH = 0
 
     fun mapCamToViewport(camX: Float, camY: Float, s: VrControlState, out: PointF) {
@@ -205,7 +244,6 @@ class VisionOverlayView @JvmOverloads constructor(
         }
         val viewRatio = vpW / vpH
         val bmpRatio = camBmp.width.toFloat() / camBmp.height.toFloat()
-
         if (bmpRatio > viewRatio) {
             val visibleFrac = viewRatio / bmpRatio
             val margin = (1f - visibleFrac) * 0.5f
@@ -217,17 +255,11 @@ class VisionOverlayView @JvmOverloads constructor(
         }
     }
 
-    /**
-     * Converts raw camera hand cursor -> active viewport cursor.
-     * In Air Trackpad mode, holding your hand comfortably in the middle/lower zone
-     * smoothly maps across the entire PC screen so you never have to block the screen!
-     */
     fun mapHandCursorToPointer(camX: Float, camY: Float, s: VrControlState, out: PointF) {
         mapCamToViewport(camX, camY, s, out)
         if (s.trackpadMode) {
-            // Active comfortable hand box: x in [0.18..0.82], y in [0.28..0.92]
             val nx = ((out.x - 0.18f) / 0.64f).coerceIn(0.02f, 0.98f)
-            val ny = ((out.y - 0.28f) / 0.64f).coerceIn(0.02f, 0.98f)
+            val ny = ((out.y - 0.25f) / 0.66f).coerceIn(0.02f, 0.98f)
             out.set(nx, ny)
         }
     }
@@ -242,14 +274,18 @@ class VisionOverlayView @JvmOverloads constructor(
         if (s.vrStereoMode) {
             val halfW = w * 0.5f
             val ipdPx = w * 0.011f
-            drawEye(canvas, 0f, 0f, halfW, h, -ipdPx, s, showHud = false)
-            drawEye(canvas, halfW, 0f, halfW, h, +ipdPx, s, showHud = true)
-            canvas.drawLine(halfW, 0f, halfW, h, dividerPaint)
+            drawEye(canvas, 0f, 0f, halfW, h, -ipdPx, s, recordHits = false)
+            drawEye(canvas, halfW, 0f, halfW, h, +ipdPx, s, recordHits = true)
+            bgPaint.shader = null
+            bgPaint.color = Color.BLACK
+            canvas.drawRect(halfW - 3f, 0f, halfW + 3f, h, bgPaint)
         } else {
-            drawEye(canvas, 0f, 0f, w, h, 0f, s, showHud = true)
+            drawEye(canvas, 0f, 0f, w, h, 0f, s, recordHits = true)
         }
 
-        if (SystemClock.elapsedRealtime() - s.clickFlashTimeMs < 320L || s.dragHoldProgress > 0f) {
+        if (SystemClock.elapsedRealtime() - s.clickFlashTimeMs < 320L ||
+            s.dragHoldProgress > 0f || s.dwellProgress > 0f
+        ) {
             postInvalidateOnAnimation()
         }
     }
@@ -262,58 +298,55 @@ class VisionOverlayView @JvmOverloads constructor(
         vpH: Float,
         eyeParallaxPx: Float,
         s: VrControlState,
-        showHud: Boolean
+        recordHits: Boolean
     ) {
         canvas.save()
         canvas.clipRect(vpX, vpY, vpX + vpW, vpY + vpH)
 
-        // 1. Live Camera Background (or Cinema dark gradient)
+        // 1. Live camera background
         val camBmp = s.cameraFrame
-        if (s.cinemaMode || camBmp == null || camBmp.isRecycled) {
-            if (cinemaShader == null || lastShaderH != height) {
-                cinemaShader = LinearGradient(
+        if (camBmp != null && !camBmp.isRecycled && s.envBlend < 0.99f) {
+            drawCenterCrop(canvas, camBmp, vpX, vpY, vpW, vpH)
+        } else {
+            if (darkFallbackShader == null || lastShaderH != height) {
+                darkFallbackShader = LinearGradient(
                     0f, 0f, 0f, height.toFloat(),
-                    Color.parseColor("#0C132D"),
-                    Color.parseColor("#02040A"),
+                    Color.parseColor("#0B1020"),
+                    Color.parseColor("#03050B"),
                     Shader.TileMode.CLAMP
                 )
                 lastShaderH = height
             }
-            bgPaint.shader = cinemaShader
+            bgPaint.shader = darkFallbackShader
             canvas.drawRect(vpX, vpY, vpX + vpW, vpY + vpH, bgPaint)
             bgPaint.shader = null
-        } else {
-            drawCenterCrop(canvas, camBmp, vpX, vpY, vpW, vpH)
         }
 
-        // 2. Subtle Hand Trackpad Zone guide when Trackpad mode is active
-        if (s.trackpadMode && !s.vrStereoMode) {
-            zoneRect.set(vpX + vpW * 0.22f, vpY + vpH * 0.78f, vpX + vpW * 0.78f, vpY + vpH * 0.94f)
+        // 2. Smoothly crossfade virtual environment (Lake / Moon / Dunes)
+        if (s.selectedEnv != VirtualEnv.REAL && s.envBlend > 0.01f) {
+            envRenderer.draw(canvas, s.selectedEnv, s.envBlend, vpX, vpY, vpW, vpH)
+        }
+
+        // 3. Subtle Air Trackpad hand zone at bottom
+        if (s.trackpadMode && s.handTrackingEnabled && !s.vrStereoMode && !s.hand.detected) {
+            zoneRect.set(vpX + vpW * 0.28f, vpY + vpH * 0.87f, vpX + vpW * 0.72f, vpY + vpH * 0.96f)
             canvas.drawRoundRect(zoneRect, 18f, 18f, zonePaint)
-            if (!s.hand.detected) {
-                canvas.drawText("HAND ZONE (keep hand here)", zoneRect.centerX(), zoneRect.centerY() + 5f, zoneTextPaint)
-            }
+            canvas.drawText("Rest hand here (or aim + Vol Up to click)", zoneRect.centerX(), zoneRect.centerY() + 5f, zoneTextPaint)
         }
 
-        // 3. Floating PC window geometry
-        computeWindowRects(vpX, vpY, vpW, vpH, eyeParallaxPx, s, screenRect, moveBarRect, resizeRect)
+        // 4. Floating PC window rect
+        computeWindowRect(vpX, vpY, vpW, vpH, eyeParallaxPx, s, screenRect)
 
-        // 4. Soft shadow
+        // Soft shadow behind floating glass window
         shadowRect.set(screenRect)
-        shadowRect.offset(0f, 8f)
-        shadowRect.inset(-5f, -5f)
-        shadowPaint.alpha = (s.windowOpacity * 110f).toInt()
-        canvas.drawRoundRect(shadowRect, 20f, 20f, shadowPaint)
+        shadowRect.offset(0f, 10f)
+        shadowRect.inset(-6f, -6f)
+        shadowPaint.alpha = (s.windowOpacity * 125f).toInt()
+        canvas.drawRoundRect(shadowRect, 24f, 24f, shadowPaint)
 
-        // 5. Glass-transparent PC screen (so your real hand shows through behind it!)
-        var effectiveOpacity = s.windowOpacity
-        if (s.hand.detected && !s.trackpadMode && !s.cinemaMode) {
-            // Gently make screen even more see-through when your hand passes right behind it
-            effectiveOpacity = (effectiveOpacity - 0.12f).coerceAtLeast(0.42f)
-        }
-        val winAlpha = (effectiveOpacity * 255f).toInt().coerceIn(100, 255)
-
-        val cornerR = if (s.vrStereoMode) 14f else 18f
+        // PC Screen clipped to rounded glass panel
+        val winAlpha = (s.windowOpacity * 255f).toInt().coerceIn(110, 255)
+        val cornerR = if (s.vrStereoMode) 16f else 22f
         clipPath.reset()
         clipPath.addRoundRect(screenRect, cornerR, cornerR, Path.Direction.CW)
         canvas.save()
@@ -329,9 +362,9 @@ class VisionOverlayView @JvmOverloads constructor(
             canvas.drawRect(screenRect, placeholderPaint)
             textPaint.textSize = if (s.vrStereoMode) 18f else 26f
             canvas.drawText(s.connectionStatus, screenRect.centerX(), screenRect.centerY() - 10f, textPaint)
-            subTextPaint.textSize = if (s.vrStereoMode) 13f else 17f
+            subTextPaint.textSize = if (s.vrStereoMode) 12f else 17f
             canvas.drawText(
-                "Hotspot? Run start_server.bat as Admin on PC",
+                "Run start_server.bat as Admin on PC",
                 screenRect.centerX(),
                 screenRect.centerY() + (if (s.vrStereoMode) 22f else 28f),
                 subTextPaint
@@ -339,37 +372,36 @@ class VisionOverlayView @JvmOverloads constructor(
         }
         canvas.restore()
 
-        // Border around floating window
+        // Crisp Vision Pro border
         framePaint.color = when {
-            s.activeTarget == GestureTarget.PC_SCREEN -> Color.parseColor("#EE22C55E")
+            s.activeTarget == GestureTarget.PC_SCREEN -> Color.parseColor("#DD22C55E")
             s.activeTarget == GestureTarget.MOVE_BAR || s.activeTarget == GestureTarget.RESIZE_HANDLE ->
-                Color.parseColor("#EEFBBF24")
-            s.isConnected -> Color.parseColor("#BB38BDF8")
-            else -> Color.parseColor("#AAFBBF24")
+                Color.parseColor("#EE38BDF8")
+            else -> Color.parseColor("#4DFFFFFF")
         }
         canvas.drawRoundRect(screenRect, cornerR, cornerR, framePaint)
 
-        // 6. Move bar (top)
-        val moveActive = s.activeTarget == GestureTarget.MOVE_BAR
-        val barR = moveBarRect.height() * 0.5f
-        canvas.drawRoundRect(moveBarRect, barR, barR, if (moveActive) handleActivePaint else barPaint)
-        canvas.drawRoundRect(moveBarRect, barR, barR, framePaint)
-        barTextPaint.textSize = if (s.vrStereoMode) 11f else 15f
-        canvas.drawText(
-            if (moveActive) "MOVING..." else "⠿  MOVE",
-            moveBarRect.centerX(),
-            moveBarRect.centerY() + (if (s.vrStereoMode) 4f else 5f),
-            barTextPaint
+        // 5. Curved white corner resize arc (bottom-right, just like Vision Pro!)
+        val arcOffset = if (s.vrStereoMode) 8f else 12f
+        val arcSize = if (s.vrStereoMode) 26f else 38f
+        resizeArcRect.set(
+            screenRect.right - arcSize + arcOffset,
+            screenRect.bottom - arcSize + arcOffset,
+            screenRect.right + arcOffset,
+            screenRect.bottom + arcOffset
         )
+        cornerArcPaint.color = if (s.activeTarget == GestureTarget.RESIZE_HANDLE) {
+            Color.parseColor("#FF22C55E")
+        } else {
+            Color.parseColor("#DDFFFFFF")
+        }
+        cornerArcPaint.strokeWidth = if (s.vrStereoMode) 4f else 5.5f
+        canvas.drawArc(resizeArcRect, 0f, 90f, false, cornerArcPaint)
 
-        // 7. Resize handle (bottom-right)
-        val resizeActive = s.activeTarget == GestureTarget.RESIZE_HANDLE
-        val hr = resizeRect.height() * 0.5f
-        canvas.drawRoundRect(resizeRect, hr, hr, if (resizeActive) handleActivePaint else handlePaint)
-        handleIconPaint.textSize = if (s.vrStereoMode) 15f else 21f
-        canvas.drawText("⤢", resizeRect.centerX(), resizeRect.centerY() + (if (s.vrStereoMode) 5f else 7f), handleIconPaint)
+        // 6. Sleek floating bottom window bar: [×] [‹] [↻] [===pill===] [−] [+] [↓] [↑]
+        drawBottomBar(canvas, vpX, vpY, vpW, vpH, s, recordHits)
 
-        // 8. Click ripple flash
+        // 7. Click ripple animation
         val elapsed = SystemClock.elapsedRealtime() - s.clickFlashTimeMs
         if (elapsed in 0..320L) {
             val t = elapsed / 320f
@@ -383,25 +415,21 @@ class VisionOverlayView @JvmOverloads constructor(
             canvas.drawCircle(fx, fy, 12f + t * 44f, flashPaint)
         }
 
-        // 9. High-contrast hand skeleton ALWAYS drawn cleanly ON TOP of the PC screen!
+        // 8. High-contrast hand skeleton (drawn cleanly ON TOP of everything!)
         val hand = s.hand
-        if (hand.detected && hand.landmarks.size >= 21) {
-            val scale = if (s.vrStereoMode) 0.72f else 1f
-            boneHaloPaint.strokeWidth = 6.5f * scale
-            bonePaint.strokeWidth = 3.2f * scale
+        if (s.handTrackingEnabled && hand.detected && hand.landmarks.size >= 21) {
+            val scale = if (s.vrStereoMode) 0.70f else 1f
+            boneHaloPaint.strokeWidth = 6f * scale
+            bonePaint.strokeWidth = 3f * scale
 
             for ((a, b) in handConnections) {
                 mapCamToViewport(hand.landmarks[a].x, hand.landmarks[a].y, s, tmpPt)
                 mapCamToViewport(hand.landmarks[b].x, hand.landmarks[b].y, s, tmpPt2)
-                val x1 = vpX + tmpPt.x * vpW
-                val y1 = vpY + tmpPt.y * vpH
-                val x2 = vpX + tmpPt2.x * vpW
-                val y2 = vpY + tmpPt2.y * vpH
-                canvas.drawLine(x1, y1, x2, y2, boneHaloPaint)
-                canvas.drawLine(x1, y1, x2, y2, bonePaint)
+                canvas.drawLine(vpX + tmpPt.x * vpW, vpY + tmpPt.y * vpH, vpX + tmpPt2.x * vpW, vpY + tmpPt2.y * vpH, boneHaloPaint)
+                canvas.drawLine(vpX + tmpPt.x * vpW, vpY + tmpPt.y * vpH, vpX + tmpPt2.x * vpW, vpY + tmpPt2.y * vpH, bonePaint)
             }
 
-            // Pinch connector line between thumb tip (4) & index tip (8)
+            // Pinch progress connector line
             mapCamToViewport(hand.landmarks[4].x, hand.landmarks[4].y, s, tmpPt)
             mapCamToViewport(hand.landmarks[8].x, hand.landmarks[8].y, s, tmpPt2)
             pinchLinePaint.strokeWidth = (2.5f + hand.pinchProgress * 3.5f) * scale
@@ -410,101 +438,185 @@ class VisionOverlayView @JvmOverloads constructor(
             } else {
                 Color.argb((110 + hand.pinchProgress * 145).toInt(), 74, 222, 128)
             }
-            canvas.drawLine(
-                vpX + tmpPt.x * vpW, vpY + tmpPt.y * vpH,
-                vpX + tmpPt2.x * vpW, vpY + tmpPt2.y * vpH,
-                pinchLinePaint
-            )
+            canvas.drawLine(vpX + tmpPt.x * vpW, vpY + tmpPt.y * vpH, vpX + tmpPt2.x * vpW, vpY + tmpPt2.y * vpH, pinchLinePaint)
 
-            // Landmark dots with dark outline halo so they pop over white websites too
             for (i in 0 until 21) {
                 val pt = hand.landmarks[i]
                 mapCamToViewport(pt.x, pt.y, s, tmpPt)
                 val px = vpX + tmpPt.x * vpW
                 val py = vpY + tmpPt.y * vpH
-                val isKeyTip = (i == 4 || i == 8 || i == 12)
-                val r = (if (isKeyTip) 6.5f else 4.2f) * scale
-                canvas.drawCircle(px, py, r + 2f * scale, dotHaloPaint)
-                canvas.drawCircle(px, py, r, if (isKeyTip) tipAccentPaint else dotPaint)
+                val isKey = (i == 4 || i == 8 || i == 12)
+                val r = (if (isKey) 6f else 3.8f) * scale
+                canvas.drawCircle(px, py, r + 1.8f * scale, dotHaloPaint)
+                canvas.drawCircle(px, py, r, if (isKey) tipAccentPaint else dotPaint)
             }
+        }
 
-            // Virtual cursor reticle (amplified in Air Trackpad mode!)
-            val cx = vpX + s.virtualCursorX * vpW
-            val cy = vpY + s.virtualCursorY * vpH
-            val ringR = (25f - hand.pinchProgress * 12f).coerceAtLeast(11f) * scale
+        // 9. Active pointer reticle (hand cursor OR center gaze dot when Gaze mode is on!)
+        val showPointer = (s.handTrackingEnabled && hand.detected) || s.gazeToSelect
+        if (showPointer) {
+            val ptrX = vpX + s.virtualCursorX * vpW
+            val ptrY = vpY + s.virtualCursorY * vpH
+            val scale = if (s.vrStereoMode) 0.72f else 1f
+            val baseR = if (s.handTrackingEnabled && hand.detected) {
+                (23f - hand.pinchProgress * 10f).coerceAtLeast(10f)
+            } else {
+                13f
+            } * scale
 
             val cursorColor = when {
                 hand.isScrollPose -> Color.parseColor("#FFA855F7")
                 hand.isRightPinching -> Color.parseColor("#FFFBBF24")
                 s.isDraggingPc -> Color.parseColor("#FF10B981")
                 hand.isPinching -> Color.parseColor("#FF22C55E")
-                hand.pinchProgress > 0.60f -> Color.parseColor("#FF4ADE80")
-                else -> Color.parseColor("#FF38BDF8")
+                else -> Color.parseColor("#FFFFFFFF")
             }
 
-            cursorHaloPaint.strokeWidth = 8.5f * scale
-            cursorRingPaint.strokeWidth = 4.5f * scale
+            cursorHaloPaint.strokeWidth = 7f * scale
+            cursorRingPaint.strokeWidth = 3.5f * scale
             cursorRingPaint.color = cursorColor
-            canvas.drawCircle(cx, cy, ringR, cursorHaloPaint)
-            canvas.drawCircle(cx, cy, ringR, cursorRingPaint)
+            canvas.drawCircle(ptrX, ptrY, baseR, cursorHaloPaint)
+            canvas.drawCircle(ptrX, ptrY, baseR, cursorRingPaint)
 
-            // Drag-lock progress arc around cursor while holding pinch (0 -> 300ms)
-            if (s.dragHoldProgress > 0.01f && !s.isDraggingPc) {
-                val arcR = ringR + 7f * scale
-                arcRect.set(cx - arcR, cy - arcR, cx + arcR, cy + arcR)
-                dragArcPaint.strokeWidth = 5f * scale
+            // Dwell auto-click progress ring
+            if (s.dwellProgress > 0.02f) {
+                val r = baseR + 7f * scale
+                arcRect.set(ptrX - r, ptrY - r, ptrX + r, ptrY + r)
+                dwellArcPaint.strokeWidth = 4.5f * scale
+                canvas.drawArc(arcRect, -90f, s.dwellProgress * 360f, false, dwellArcPaint)
+            }
+
+            // Drag-lock hold progress arc
+            if (s.dragHoldProgress > 0.02f && !s.isDraggingPc) {
+                val r = baseR + 7f * scale
+                arcRect.set(ptrX - r, ptrY - r, ptrX + r, ptrY + r)
+                dragArcPaint.strokeWidth = 4.5f * scale
                 canvas.drawArc(arcRect, -90f, s.dragHoldProgress * 360f, false, dragArcPaint)
             }
 
-            if (hand.isPinching || hand.isRightPinching || hand.isScrollPose) {
+            if (hand.isPinching || hand.isRightPinching || !hand.detected) {
                 cursorFillPaint.color = cursorColor
-                cursorFillPaint.alpha = 200
-                canvas.drawCircle(cx, cy, 7.5f * scale, cursorFillPaint)
+                cursorFillPaint.alpha = if (hand.isPinching) 210 else 150
+                canvas.drawCircle(ptrX, ptrY, (if (hand.isPinching) 6.5f else 4f) * scale, cursorFillPaint)
             }
 
-            if (showHud && hand.gestureLabel.isNotEmpty()) {
-                val label = when {
-                    s.activeTarget == GestureTarget.MOVE_BAR -> "MOVE"
-                    s.activeTarget == GestureTarget.RESIZE_HANDLE -> "RESIZE"
-                    s.isDraggingPc -> "DRAG LOCK"
-                    else -> hand.gestureLabel
-                }
-                badgeTextPaint.textSize = if (s.vrStereoMode) 12f else 16f
-                val tw = badgeTextPaint.measureText(label)
-                val bx = (cx + 22f * scale).coerceAtMost(vpX + vpW - tw - 20f)
-                val by = (cy - 22f * scale).coerceAtLeast(vpY + 24f)
-                badgeRect.set(bx - 8f, by - badgeTextPaint.textSize, bx + tw + 8f, by + 7f)
-                canvas.drawRoundRect(badgeRect, 9f, 9f, badgeBgPaint)
-                canvas.drawText(label, bx, by, badgeTextPaint)
+            // 10. 2x Cursor Magnifier Zoom Bubble (only when hovering on PC screen!)
+            if (s.zoomLensEnabled && pcBmp != null && !pcBmp.isRecycled &&
+                screenRect.contains(ptrX, ptrY) && !s.vrStereoMode && s.activePanel == ActivePanel.NONE
+            ) {
+                drawZoomLens(canvas, pcBmp, ptrX, ptrY, vpX, vpY, vpW, vpH)
             }
-        }
-
-        // 10. Bottom compact HUD
-        if (showHud) {
-            hudPaint.textSize = if (s.vrStereoMode) 13f else 17f
-            val modeLabel = if (s.vrStereoMode) "VR" else "AR"
-            val ptrLabel = if (s.trackpadMode) "Trackpad" else "Direct"
-            val gyroLabel = if (s.headLockEnabled) "Fixed" else "Smooth"
-            val handLabel = if (s.hand.detected) {
-                if (s.isDraggingPc) "DRAG" else s.hand.gestureLabel
-            } else {
-                s.handStatus
-            }
-            val msg = "$modeLabel | $ptrLabel | $gyroLabel | ${s.streamFps} FPS | $handLabel"
-            val mw = hudPaint.measureText(msg)
-            badgeRect.set(vpX + 10f, vpY + vpH - 38f, vpX + 24f + mw, vpY + vpH - 6f)
-            canvas.drawRoundRect(badgeRect, 11f, 11f, hudBgPaint)
-            canvas.drawText(msg, vpX + 17f, vpY + vpH - 15f, hudPaint)
         }
 
         canvas.restore()
+    }
+
+    private fun drawBottomBar(
+        canvas: Canvas,
+        vpX: Float,
+        vpY: Float,
+        vpW: Float,
+        vpH: Float,
+        s: VrControlState,
+        recordHits: Boolean
+    ) {
+        val btnR = if (s.vrStereoMode) 14f else 22f
+        val gap = if (s.vrStereoMode) 6f else 10f
+        val pillW = if (s.vrStereoMode) 66f else 120f
+        val pillH = if (s.vrStereoMode) 9f else 13f
+
+        val totalW = (barOrder.size - 1) * (btnR * 2f) + pillW + (barOrder.size - 1) * gap
+        var curX = screenRect.centerX() - totalW * 0.5f
+        val centerY = (screenRect.bottom + (if (s.vrStereoMode) 22f else 36f))
+            .coerceAtMost(vpY + vpH - btnR - 8f)
+
+        if (recordHits) btnRects.clear()
+
+        for ((action, label) in barOrder) {
+            if (action == WindowBarAction.DRAG_BAR) {
+                dragPillRect.set(curX, centerY - pillH * 0.5f, curX + pillW, centerY + pillH * 0.5f)
+                val pillR = pillH * 0.5f
+                canvas.drawRoundRect(
+                    dragPillRect,
+                    pillR,
+                    pillR,
+                    if (s.activeTarget == GestureTarget.MOVE_BAR) dragPillActivePaint else dragPillPaint
+                )
+                if (recordHits) {
+                    btnRects[action] = RectF(
+                        (dragPillRect.left - vpX - 10f) / vpW,
+                        (dragPillRect.top - vpY - 14f) / vpH,
+                        (dragPillRect.right - vpX + 10f) / vpW,
+                        (dragPillRect.bottom - vpY + 14f) / vpH
+                    )
+                }
+                curX += pillW + gap
+            } else {
+                val cx = curX + btnR
+                canvas.drawCircle(cx, centerY, btnR, btnCirclePaint)
+                canvas.drawCircle(cx, centerY, btnR, btnCircleStroke)
+                btnIconPaint.textSize = if (s.vrStereoMode) 14f else 21f
+                canvas.drawText(label, cx, centerY + btnIconPaint.textSize * 0.34f, btnIconPaint)
+                if (recordHits) {
+                    btnRects[action] = RectF(
+                        (cx - btnR - vpX - 4f) / vpW,
+                        (centerY - btnR - vpY - 4f) / vpH,
+                        (cx + btnR - vpX + 4f) / vpW,
+                        (centerY + btnR - vpY + 4f) / vpH
+                    )
+                }
+                curX += btnR * 2f + gap
+            }
+        }
+    }
+
+    private fun drawZoomLens(
+        canvas: Canvas,
+        pcBmp: Bitmap,
+        ptrX: Float,
+        ptrY: Float,
+        vpX: Float,
+        vpY: Float,
+        vpW: Float,
+        vpH: Float
+    ) {
+        val u = ((ptrX - screenRect.left) / screenRect.width()).coerceIn(0f, 1f)
+        val v = ((ptrY - screenRect.top) / screenRect.height()).coerceIn(0f, 1f)
+
+        val lensR = 62f
+        val lensX = (ptrX + 86f).let { if (it + lensR > vpX + vpW - 12f) ptrX - 86f else it }
+        val lensY = (ptrY - 76f).coerceAtLeast(vpY + lensR + 48f)
+
+        val halfSrcW = (pcBmp.width * 0.06f).toInt().coerceAtLeast(24)
+        val halfSrcH = (pcBmp.height * 0.09f).toInt().coerceAtLeast(24)
+        val sx = (u * pcBmp.width).toInt()
+        val sy = (v * pcBmp.height).toInt()
+        srcRect.set(
+            (sx - halfSrcW).coerceAtLeast(0),
+            (sy - halfSrcH).coerceAtLeast(0),
+            (sx + halfSrcW).coerceAtMost(pcBmp.width),
+            (sy + halfSrcH).coerceAtMost(pcBmp.height)
+        )
+        dstRect.set(lensX - lensR, lensY - lensR, lensX + lensR, lensY + lensR)
+
+        canvas.save()
+        lensClipPath.reset()
+        lensClipPath.addCircle(lensX, lensY, lensR, Path.Direction.CW)
+        canvas.drawCircle(lensX, lensY, lensR, lensBgPaint)
+        canvas.clipPath(lensClipPath)
+        canvas.drawBitmap(pcBmp, srcRect, dstRect, pcBitmapPaint)
+        canvas.restore()
+
+        // Crosshair + clean white ring
+        canvas.drawLine(lensX - 12f, lensY, lensX + 12f, lensY, crosshairPaint)
+        canvas.drawLine(lensX, lensY - 12f, lensX, lensY + 12f, crosshairPaint)
+        canvas.drawCircle(lensX, lensY, lensR, lensStrokePaint)
     }
 
     private fun drawCenterCrop(canvas: Canvas, bmp: Bitmap, x: Float, y: Float, w: Float, h: Float) {
         val bw = bmp.width.toFloat()
         val bh = bmp.height.toFloat()
         if (bw <= 0f || bh <= 0f) return
-
         val viewRatio = w / h
         val bmpRatio = bw / bh
         if (bmpRatio > viewRatio) {
@@ -520,63 +632,71 @@ class VisionOverlayView @JvmOverloads constructor(
         canvas.drawBitmap(bmp, srcRect, dstRect, null)
     }
 
-    fun computeNormalizedWindowRect(
-        s: VrControlState,
-        outScreen: RectF,
-        outMove: RectF,
-        outResize: RectF
-    ) {
+    fun getNormalizedScreenRect(s: VrControlState, out: RectF) {
         val vpW = if (s.vrStereoMode) width * 0.5f else width.toFloat()
         val vpH = height.toFloat()
         if (vpW <= 0f || vpH <= 0f) return
-        computeWindowRects(0f, 0f, vpW, vpH, 0f, s, outScreen, outMove, outResize)
-        outScreen.set(outScreen.left / vpW, outScreen.top / vpH, outScreen.right / vpW, outScreen.bottom / vpH)
-        outMove.set(outMove.left / vpW, outMove.top / vpH, outMove.right / vpW, outMove.bottom / vpH)
-        outResize.set(outResize.left / vpW, outResize.top / vpH, outResize.right / vpW, outResize.bottom / vpH)
+        computeWindowRect(0f, 0f, vpW, vpH, 0f, s, out)
+        out.set(out.left / vpW, out.top / vpH, out.right / vpW, out.bottom / vpH)
     }
 
-    private fun computeWindowRects(
+    fun hitTestAction(nx: Float, ny: Float, s: VrControlState): WindowBarAction {
+        for ((action, rect) in btnRects) {
+            if (rect.contains(nx, ny)) return action
+        }
+
+        val vpW = if (s.vrStereoMode) width * 0.5f else width.toFloat()
+        val vpH = height.toFloat()
+        if (vpW > 0f && vpH > 0f) {
+            computeWindowRect(0f, 0f, vpW, vpH, 0f, s, screenRect)
+            val nLeft = screenRect.left / vpW
+            val nTop = screenRect.top / vpH
+            val nRight = screenRect.right / vpW
+            val nBottom = screenRect.bottom / vpH
+
+            // Curved bottom-right resize arc hit area
+            val resizePadX = 0.06f
+            val resizePadY = 0.09f
+            if (nx in (nRight - resizePadX)..(nRight + resizePadX) &&
+                ny in (nBottom - resizePadY)..(nBottom + resizePadY)
+            ) {
+                return WindowBarAction.RESIZE_ARC
+            }
+
+            if (nx in nLeft..nRight && ny in nTop..nBottom) {
+                return WindowBarAction.PC_SCREEN
+            }
+        }
+        return WindowBarAction.NONE
+    }
+
+    private fun computeWindowRect(
         vpX: Float,
         vpY: Float,
         vpW: Float,
         vpH: Float,
         eyeParallaxPx: Float,
         s: VrControlState,
-        outScreen: RectF,
-        outMove: RectF,
-        outResize: RectF
+        outScreen: RectF
     ) {
-        val maxW = vpW * 0.94f
+        val maxW = vpW * 0.88f
         val minW = vpW * 0.30f
         var winW = (vpW * s.winWidthFrac).coerceIn(minW, maxW)
         var winH = winW / s.winAspect.coerceIn(0.6f, 3.0f)
-        val maxH = vpH * 0.66f
+        val maxH = vpH * 0.64f
         if (winH > maxH) {
             winH = maxH
             winW = winH * s.winAspect.coerceIn(0.6f, 3.0f)
         }
 
-        // Ultra-stable clamped gyro shift (subtle & steady, never runs off-screen!)
-        val headShiftX = if (s.headLockEnabled) 0f else -(s.headYawDeg / 35f) * vpW * 0.18f
-        val headShiftY = if (s.headLockEnabled) 0f else (s.headPitchDeg / 25f) * vpH * 0.12f
+        // Ultra-stable clamped gyro shift
+        val headShiftX = if (s.headLockEnabled) 0f else -(s.headYawDeg / 35f) * vpW * 0.16f
+        val headShiftY = if (s.headLockEnabled) 0f else (s.headPitchDeg / 25f) * vpH * 0.10f
 
         val cx = vpX + vpW * 0.5f + s.winOffsetX * vpW + headShiftX + eyeParallaxPx
-        val cy = vpY + vpH * 0.50f + s.winOffsetY * vpH + headShiftY
+        val cy = vpY + vpH * 0.49f + s.winOffsetY * vpH + headShiftY
 
         outScreen.set(cx - winW * 0.5f, cy - winH * 0.5f, cx + winW * 0.5f, cy + winH * 0.5f)
-
-        val barW = (winW * 0.34f).coerceAtLeast(if (s.vrStereoMode) 88f else 145f)
-        val barH = if (s.vrStereoMode) 22f else 30f
-        val barGap = if (s.vrStereoMode) 7f else 10f
-        outMove.set(cx - barW * 0.5f, outScreen.top - barGap - barH, cx + barW * 0.5f, outScreen.top - barGap)
-
-        val handleSize = if (s.vrStereoMode) 30f else 46f
-        outResize.set(
-            outScreen.right - handleSize * 0.55f,
-            outScreen.bottom - handleSize * 0.55f,
-            outScreen.right + handleSize * 0.65f,
-            outScreen.bottom + handleSize * 0.65f
-        )
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
