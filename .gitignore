@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Android / Gradle
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Large model file is downloaded automatically by GitHub Actions
+android-app/app/src/main/assets/hand_landmarker.task
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PC Vision</string>
+    <string name="subtitle">Floating PC Screen + Hand Tracking (No ARCore Needed)</string>
+    <string name="server_hint">PC Address (e.g. 192.168.1.5:8765)</string>
+    <string name="connect_btn">Launch PC Vision</string>
+    <string name="tip_text">PC par pc-server/start_server.bat chalao aur upar dikhne wala IP yahan daalo. Same Wi-Fi zaroori hai.</string>
+</resources>
