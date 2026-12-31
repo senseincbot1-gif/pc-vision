@@ -9,14 +9,13 @@ import android.view.Surface
 import kotlin.math.abs
 
 /**
- * Ultra-stable orientation tracker built specifically for virtual gyroscopes
- * (like Vivo T2x 5G).
+ * v5 True World-Lock orientation tracker (3DoF room-pinned feel, NO ARCore needed!).
  *
- * Fixes the "whole screen shakes/flies away" issue using:
- * 1. 5-sample median filter to kill sudden accelerometer/compass spikes
- * 2. Deadzone (1.8 deg) so breathing and hand tremor cause ZERO movement
- * 3. Strong low-pass smoothing + gentle velocity clamp
- * 4. Soft range clamp so the floating window never flies off-screen
+ * Keeps Vivo T2x's virtual gyro rock-steady using:
+ * - 5-sample median filter to eliminate sudden spikes
+ * - 1.3 deg deadzone so holding still produces ZERO shake
+ * - Full wide range (+/-120 deg yaw, +/-70 deg pitch) so the PC screen stays
+ *   genuinely pinned to one spot in your room as you turn your head away and back!
  */
 class HeadTracker(
     context: Context,
@@ -24,7 +23,6 @@ class HeadTracker(
 ) : SensorEventListener {
 
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-    // Prefer GAME_ROTATION_VECTOR (no magnetometer jitter!), fallback to ROTATION_VECTOR
     private val rotationSensor: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
@@ -58,7 +56,7 @@ class HeadTracker(
 
     fun start() {
         rotationSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
     }
 
@@ -103,8 +101,9 @@ class HeadTracker(
             return
         }
 
-        val relYaw = wrapAngle(rawYaw - baseYaw).coerceIn(-35f, 35f)
-        val relPitch = wrapAngle(rawPitch - basePitch).coerceIn(-25f, 25f)
+        // Wide room range so the PC window genuinely stays pinned in space!
+        val relYaw = wrapAngle(rawYaw - baseYaw).coerceIn(-120f, 120f)
+        val relPitch = wrapAngle(rawPitch - basePitch).coerceIn(-70f, 70f)
 
         // 1. Median filter kills sudden virtual-gyro spikes
         yawWindow[winIdx] = relYaw
@@ -115,23 +114,24 @@ class HeadTracker(
         val medYaw = medianOf(yawWindow, winCount)
         val medPitch = medianOf(pitchWindow, winCount)
 
-        // 2. Deadzone ignores tiny tremors (< 1.8 deg yaw, < 1.6 deg pitch)
+        // 2. Deadzone ignores tiny tremor (< 1.3 deg)
         val dy = medYaw - anchoredYaw
         val dp = medPitch - anchoredPitch
-        if (abs(dy) > 1.8f) {
-            anchoredYaw += (dy - kotlin.math.sign(dy) * 1.8f)
+        if (abs(dy) > 1.3f) {
+            anchoredYaw += (dy - kotlin.math.sign(dy) * 1.3f)
         }
-        if (abs(dp) > 1.6f) {
-            anchoredPitch += (dp - kotlin.math.sign(dp) * 1.6f)
+        if (abs(dp) > 1.3f) {
+            anchoredPitch += (dp - kotlin.math.sign(dp) * 1.3f)
         }
 
-        // 3. Heavy smoothing + max step clamp (prevents sudden jumps!)
-        val alpha = 0.08f
+        // 3. Smooth response: steady when resting, crisp when intentionally turning head
+        val gap = abs(anchoredYaw - stableYaw) + abs(anchoredPitch - stablePitch)
+        val alpha = if (gap > 10f) 0.24f else 0.12f
         val nextYaw = stableYaw + (anchoredYaw - stableYaw) * alpha
         val nextPitch = stablePitch + (anchoredPitch - stablePitch) * alpha
 
-        stableYaw += (nextYaw - stableYaw).coerceIn(-1.2f, 1.2f)
-        stablePitch += (nextPitch - stablePitch).coerceIn(-0.9f, 0.9f)
+        stableYaw += (nextYaw - stableYaw).coerceIn(-3.5f, 3.5f)
+        stablePitch += (nextPitch - stablePitch).coerceIn(-2.5f, 2.5f)
 
         onPose(stableYaw, stablePitch)
     }

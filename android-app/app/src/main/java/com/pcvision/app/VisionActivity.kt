@@ -11,6 +11,8 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.PointF
 import android.graphics.RectF
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
@@ -41,13 +43,17 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
-import kotlin.math.abs
 import kotlin.math.hypot
 
 class VisionActivity : AppCompatActivity() {
 
     private lateinit var visionView: VisionOverlayView
-    private lateinit var tvTopPill: TextView
+    private lateinit var tvBarWifi: TextView
+    private lateinit var tvBarBattery: TextView
+    private lateinit var tvBarDateTime: TextView
+    private lateinit var btnPadLeft: TextView
+    private lateinit var btnPadRight: TextView
+
     private lateinit var panelEnvs: View
     private lateinit var panelSettings: View
     private lateinit var panelShortcuts: View
@@ -60,7 +66,8 @@ class VisionActivity : AppCompatActivity() {
     private val state = VrControlState()
     private val camExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val clockFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
+    private val dateFormat = SimpleDateFormat("EEE, d MMM", Locale.getDefault())
+    private val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
 
     private var streamClient: PcStreamClient? = null
     private var handTracker: HandTracker? = null
@@ -69,38 +76,41 @@ class VisionActivity : AppCompatActivity() {
 
     private val tmpScreen = RectF()
     private val tmpViewPt = PointF()
+    private val padLocation = IntArray(2)
 
     private var touchAction: WindowBarAction = WindowBarAction.NONE
     private var touchStartX = 0f
     private var touchStartY = 0f
-    private var touchStartWinX = 0.03f
-    private var touchStartWinY = -0.02f
-    private var touchStartWinW = 0.68f
+    private var touchStartAnchorYaw = 0f
+    private var touchStartAnchorPitch = 0f
+    private var touchStartWinW = 0.66f
 
-    private var lastHandAction: WindowBarAction = WindowBarAction.NONE
-    private val dragLockThresholdMs = 320L
-    private val dwellClickThresholdMs = 800L
+    private var lastHandPinchOnL = false
+    private var lastHandPinchOnR = false
+    private var volUpDown = false
+    private val dwellClickThresholdMs = 850L
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent == null) return
             val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-            if (level >= 0) {
-                state.batteryPercent = (level * 100) / scale
-            }
+            if (level >= 0) state.batteryPercent = (level * 100) / scale
             val tempTenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 320)
             state.tempCelsius = tempTenths / 10f
-            updateTopPill()
+            updateTopBar()
         }
     }
 
     private val statusTick = object : Runnable {
         override fun run() {
-            state.timeText = clockFormat.format(Date())
-            updateTopPill()
+            val now = Date()
+            state.dateText = dateFormat.format(now)
+            state.timeText = timeFormat.format(now)
+            state.wifiStatus = readNetworkLabel()
+            updateTopBar()
             processGazeDwell()
-            mainHandler.postDelayed(this, 100L)
+            mainHandler.postDelayed(this, 120L)
         }
     }
 
@@ -111,7 +121,12 @@ class VisionActivity : AppCompatActivity() {
         hideSystemBars()
 
         visionView = findViewById(R.id.visionView)
-        tvTopPill = findViewById(R.id.tvTopPill)
+        tvBarWifi = findViewById(R.id.tvBarWifi)
+        tvBarBattery = findViewById(R.id.tvBarBattery)
+        tvBarDateTime = findViewById(R.id.tvBarDateTime)
+        btnPadLeft = findViewById(R.id.btnPadLeft)
+        btnPadRight = findViewById(R.id.btnPadRight)
+
         panelEnvs = findViewById(R.id.panelEnvs)
         panelSettings = findViewById(R.id.panelSettings)
         panelShortcuts = findViewById(R.id.panelShortcuts)
@@ -130,35 +145,35 @@ class VisionActivity : AppCompatActivity() {
         }
         val gyroEnabled = intent.getBooleanExtra("gyro_enabled", true)
         state.headLockEnabled = !gyroEnabled
-        state.trackpadMode = intent.getBooleanExtra("trackpad_mode", true)
-        state.winOffsetX = if (state.vrStereoMode) 0f else 0.03f
-        state.timeText = clockFormat.format(Date())
         visionView.state = state
 
         bindDockAndPanels()
+        bindRightClickPads()
         refreshPanelsUi()
-        updateTopPill()
+        updateTopBar()
 
+        // World-Locked head tracking drives the center (+) aim over the PC screen!
         headTracker = HeadTracker(this) { yaw, pitch ->
+            state.headYawDeg = yaw
+            state.headPitchDeg = pitch
             if (!state.headLockEnabled) {
-                state.headYawDeg = yaw
-                state.headPitchDeg = pitch
+                updateMouseFromCenterAim()
                 visionView.postInvalidate()
             }
         }
 
+        // Camera hand tracking ONLY triggers big [L] and [R] buttons on the right side!
         handTracker = HandTracker(
             context = this,
             onResult = { snap ->
                 state.hand = snap
-                if (state.handTrackingEnabled) {
-                    processHandGesture(snap)
+                if (state.handTriggerEnabled) {
+                    processHandOnClickPads(snap)
                 }
                 visionView.postInvalidate()
             },
             onStatus = { status ->
                 state.handStatus = status
-                runOnUiThread { updateTopPill() }
             }
         )
 
@@ -177,7 +192,7 @@ class VisionActivity : AppCompatActivity() {
             onStatus = { connected, text ->
                 state.isConnected = connected
                 state.connectionStatus = text
-                runOnUiThread { updateTopPill() }
+                runOnUiThread { updateTopBar() }
                 visionView.postInvalidate()
             }
         )
@@ -190,13 +205,83 @@ class VisionActivity : AppCompatActivity() {
         startCameraIfPermitted()
     }
 
+    /**
+     * BIG [L] and [R] pads on right side:
+     * Touch down on L -> mouse down at (+) aim (hold to drag with head!)
+     * Touch up on L -> mouse up
+     * Tap R -> Right click at (+) aim
+     */
+    private fun bindRightClickPads() {
+        btnPadLeft.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    state.pressedL = true
+                    refreshPadVisuals()
+                    startLeftPressAtCrosshair()
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    state.pressedL = false
+                    refreshPadVisuals()
+                    releaseLeftPressAtCrosshair()
+                    true
+                }
+                else -> true
+            }
+        }
+
+        btnPadRight.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    state.pressedR = true
+                    refreshPadVisuals()
+                    rightClickAtCrosshair()
+                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    state.pressedR = false
+                    refreshPadVisuals()
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    private fun refreshPadVisuals() {
+        runOnUiThread {
+            val lOn = state.pressedL || state.hoverL
+            val rOn = state.pressedR || state.hoverR
+            btnPadLeft.setBackgroundResource(if (state.pressedL) R.drawable.bg_click_pad_active else R.drawable.bg_click_pad)
+            btnPadRight.setBackgroundResource(if (state.pressedR) R.drawable.bg_click_pad_active else R.drawable.bg_click_pad)
+            btnPadLeft.alpha = if (lOn) 1f else 0.84f
+            btnPadRight.alpha = if (rOn) 1f else 0.84f
+        }
+    }
+
     private fun bindDockAndPanels() {
         dockShortcuts.setOnClickListener { togglePanel(ActivePanel.SHORTCUTS) }
         dockEnvs.setOnClickListener { togglePanel(ActivePanel.ENVIRONMENTS) }
         dockSettings.setOnClickListener { togglePanel(ActivePanel.SETTINGS) }
-        findViewById<TextView>(R.id.dockExit).setOnClickListener { finish() }
+        dockExitClick()
 
-        // Environment panel
+        findViewById<TextView>(R.id.dockRecenter).setOnClickListener {
+            state.pinWindowHere()
+            vibrate(false)
+            visionView.invalidate()
+        }
+        findViewById<TextView>(R.id.dockScrollUp).setOnClickListener {
+            streamClient?.sendScroll(3f)
+            vibrate(false)
+        }
+        findViewById<TextView>(R.id.dockScrollDown).setOnClickListener {
+            streamClient?.sendScroll(-3f)
+            vibrate(false)
+        }
+
+        // Environments
         findViewById<TextView>(R.id.envLake).setOnClickListener {
             state.selectEnvironment(VirtualEnv.LAKE); refreshPanelsUi(); visionView.invalidate()
         }
@@ -216,7 +301,26 @@ class VisionActivity : AppCompatActivity() {
             state.adjustEnvBlend(+0.20f); refreshPanelsUi(); visionView.invalidate()
         }
 
-        // Settings panel switches
+        // Settings switches
+        findViewById<MaterialSwitch>(R.id.swSetWorldLock).apply {
+            isChecked = !state.headLockEnabled
+            setOnCheckedChangeListener { _, checked ->
+                state.headLockEnabled = !checked
+                if (checked) state.pinWindowHere()
+                visionView.invalidate()
+            }
+        }
+        findViewById<MaterialSwitch>(R.id.swSetHand).apply {
+            isChecked = state.handTriggerEnabled
+            setOnCheckedChangeListener { _, checked ->
+                state.handTriggerEnabled = checked
+                if (!checked) {
+                    state.hoverL = false
+                    state.hoverR = false
+                    refreshPadVisuals()
+                }
+            }
+        }
         findViewById<MaterialSwitch>(R.id.swSetGaze).apply {
             isChecked = state.gazeToSelect
             setOnCheckedChangeListener { _, checked -> state.gazeToSelect = checked; state.dwellProgress = 0f }
@@ -225,29 +329,9 @@ class VisionActivity : AppCompatActivity() {
             isChecked = state.volumeKeyClick
             setOnCheckedChangeListener { _, checked -> state.volumeKeyClick = checked }
         }
-        findViewById<MaterialSwitch>(R.id.swSetHand).apply {
-            isChecked = state.handTrackingEnabled
-            setOnCheckedChangeListener { _, checked -> state.handTrackingEnabled = checked }
-        }
-        findViewById<MaterialSwitch>(R.id.swSetTrackpad).apply {
-            isChecked = state.trackpadMode
-            setOnCheckedChangeListener { _, checked -> state.trackpadMode = checked }
-        }
         findViewById<MaterialSwitch>(R.id.swSetZoom).apply {
             isChecked = state.zoomLensEnabled
             setOnCheckedChangeListener { _, checked -> state.zoomLensEnabled = checked }
-        }
-        findViewById<MaterialSwitch>(R.id.swSetGyro).apply {
-            isChecked = !state.headLockEnabled
-            setOnCheckedChangeListener { _, checked ->
-                state.headLockEnabled = !checked
-                if (state.headLockEnabled) {
-                    state.headYawDeg = 0f
-                    state.headPitchDeg = 0f
-                } else {
-                    headTracker?.recenter()
-                }
-            }
         }
         findViewById<MaterialSwitch>(R.id.swSetFrontCam).apply {
             isChecked = state.useFrontCamera
@@ -260,7 +344,7 @@ class VisionActivity : AppCompatActivity() {
             isChecked = state.vrStereoMode
             setOnCheckedChangeListener { _, checked ->
                 state.vrStereoMode = checked
-                state.recenterWindow()
+                state.recenterAll()
                 visionView.invalidate()
             }
         }
@@ -271,20 +355,20 @@ class VisionActivity : AppCompatActivity() {
             state.adjustOpacity(+0.10f); refreshPanelsUi(); visionView.invalidate()
         }
         findViewById<TextView>(R.id.btnSetRecenter).setOnClickListener {
-            headTracker?.recenter()
-            state.recenterWindow()
+            state.pinWindowHere()
             togglePanel(ActivePanel.NONE)
             visionView.invalidate()
         }
 
-        // Shortcuts panel
-        findViewById<TextView>(R.id.btnKeyRightClick).setOnClickListener {
-            performPcRightClickAtCursor()
+        // Shortcuts
+        findViewById<TextView>(R.id.btnKeyDoubleClick).setOnClickListener {
+            doubleClickAtCrosshair()
             togglePanel(ActivePanel.NONE)
         }
-        findViewById<TextView>(R.id.btnKeyDoubleClick).setOnClickListener {
-            performPcDoubleClickAtCursor()
+        findViewById<TextView>(R.id.btnKeyPinHere).setOnClickListener {
+            state.pinWindowHere()
             togglePanel(ActivePanel.NONE)
+            visionView.invalidate()
         }
         findViewById<TextView>(R.id.btnKeySpace).setOnClickListener { streamClient?.sendKey("space") }
         findViewById<TextView>(R.id.btnKeyEnter).setOnClickListener { streamClient?.sendKey("enter") }
@@ -298,6 +382,10 @@ class VisionActivity : AppCompatActivity() {
                 etType.setText("")
             }
         }
+    }
+
+    private fun dockExitClick() {
+        findViewById<TextView>(R.id.dockExit).setOnClickListener { finish() }
     }
 
     private fun togglePanel(target: ActivePanel) {
@@ -317,10 +405,10 @@ class VisionActivity : AppCompatActivity() {
         tvBlendVal.text = "${(state.envBlend * 100).toInt()}%"
         tvOpacityVal.text = "${(state.windowOpacity * 100).toInt()}%"
 
-        fun styleEnv(id: Int, env: VirtualEnv, baseLabel: String) {
+        fun styleEnv(id: Int, env: VirtualEnv, label: String) {
             val tv = findViewById<TextView>(id)
             val active = state.selectedEnv == env
-            tv.text = if (active) "• $baseLabel" else baseLabel
+            tv.text = if (active) "• $label" else label
             tv.setTextColor(if (active) Color.parseColor("#38BDF8") else Color.parseColor("#E2E8F0"))
         }
         styleEnv(R.id.envLake, VirtualEnv.LAKE, "Lake")
@@ -329,124 +417,218 @@ class VisionActivity : AppCompatActivity() {
         styleEnv(R.id.envReal, VirtualEnv.REAL, "Real world")
     }
 
-    private fun updateTopPill() {
-        val status = when {
-            state.isThermalHot -> "COOL DOWN!"
-            state.handTrackingEnabled && state.hand.detected -> {
-                if (state.isDraggingPc) "Dragging" else state.hand.gestureLabel
+    private fun readNetworkLabel(): String {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = cm.activeNetwork ?: return "Offline"
+            val caps = cm.getNetworkCapabilities(network) ?: return "Offline"
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Hotspot/4G"
+                else -> "Net"
             }
-            !state.isConnected -> "No PC"
-            else -> state.handStatus
+        } catch (_: Throwable) {
+            "Net"
         }
+    }
+
+    private fun updateTopBar() {
+        val pcState = if (state.isConnected) "PC ${state.streamFps}fps" else "No PC"
+        tvBarWifi.text = "${state.wifiStatus}  •  $pcState"
+
         val tempStr = String.format(Locale.US, "%.0f°C", state.tempCelsius)
-        tvTopPill.text = "${state.timeText}  •  ${state.batteryPercent}%  •  $tempStr  •  $status"
-        tvTopPill.setTextColor(
+        tvBarBattery.text = if (state.isThermalHot) {
+            "${state.batteryPercent}%  •  $tempStr HOT!"
+        } else {
+            "${state.batteryPercent}%  •  $tempStr"
+        }
+        tvBarBattery.setTextColor(
             when {
                 state.isThermalHot -> Color.parseColor("#F87171")
                 state.isThermalWarm -> Color.parseColor("#FBBF24")
-                else -> Color.parseColor("#E5E7EB")
+                else -> Color.parseColor("#E2E8F0")
             }
         )
+        tvBarDateTime.text = "${state.dateText}  •  ${state.timeText}"
     }
 
-    private fun vibrateClick(strong: Boolean = false) {
+    private fun vibrate(strong: Boolean) {
         visionView.post {
             val flag = if (strong) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.KEYBOARD_TAP
             visionView.performHapticFeedback(flag)
         }
     }
 
-    /**
-     * Effortless 1-hand clicking: Volume Up = Left Click, Volume Down = Right Click!
-     * Aim with hand/finger OR gaze center dot, press Volume button -> ZERO slip!
-     */
+    // --- Center (+) Aim Helpers ---
+
+    private fun getCrosshairPcCoords(): Pair<Float, Float>? {
+        visionView.getNormalizedScreenRect(state, tmpScreen)
+        if (tmpScreen.width() <= 0f || tmpScreen.height() <= 0f) return null
+        if (!tmpScreen.contains(0.5f, 0.5f)) return null
+        val px = ((0.5f - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
+        val py = ((0.5f - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
+        return px to py
+    }
+
+    private fun updateMouseFromCenterAim() {
+        val coords = getCrosshairPcCoords() ?: return
+        state.lastAimPcX = coords.first
+        state.lastAimPcY = coords.second
+        streamClient?.sendMove(coords.first, coords.second)
+    }
+
+    private fun startLeftPressAtCrosshair() {
+        val coords = getCrosshairPcCoords() ?: return
+        state.isDraggingPc = true
+        streamClient?.sendDown(coords.first, coords.second)
+        state.triggerClickFlash(0.5f, 0.5f, rightClick = false)
+    }
+
+    private fun releaseLeftPressAtCrosshair() {
+        if (!state.isDraggingPc) return
+        state.isDraggingPc = false
+        val coords = getCrosshairPcCoords()
+        if (coords != null) {
+            streamClient?.sendUp(coords.first, coords.second)
+        } else {
+            streamClient?.sendUp(state.lastAimPcX.coerceIn(0f, 1f), state.lastAimPcY.coerceIn(0f, 1f))
+        }
+    }
+
+    private fun rightClickAtCrosshair() {
+        val coords = getCrosshairPcCoords() ?: return
+        streamClient?.sendRightClick(coords.first, coords.second)
+        state.triggerClickFlash(0.5f, 0.5f, rightClick = true)
+    }
+
+    private fun doubleClickAtCrosshair() {
+        val coords = getCrosshairPcCoords() ?: return
+        streamClient?.sendDoubleClick(coords.first, coords.second)
+        state.triggerClickFlash(0.5f, 0.5f, rightClick = false)
+        vibrate(true)
+    }
+
+    // --- Volume keys mirror big [L] (hold to drag!) & [R] ---
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (state.volumeKeyClick) {
             if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-                performPcClickAtCursor()
+                if (!volUpDown) {
+                    volUpDown = true
+                    state.pressedL = true
+                    refreshPadVisuals()
+                    startLeftPressAtCrosshair()
+                    vibrate(false)
+                }
                 return true
             }
             if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-                performPcRightClickAtCursor()
+                state.pressedR = true
+                refreshPadVisuals()
+                rightClickAtCrosshair()
+                vibrate(true)
                 return true
             }
         }
         return super.onKeyDown(keyCode, event)
     }
 
-    private fun performPcClickAtCursor() {
-        visionView.getNormalizedScreenRect(state, tmpScreen)
-        val cx = state.virtualCursorX
-        val cy = state.virtualCursorY
-        if (tmpScreen.contains(cx, cy) && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
-            val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
-            val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-            streamClient?.sendClick(px, py)
-            state.triggerClickFlash(cx, cy, rightClick = false)
-            vibrateClick(strong = false)
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (state.volumeKeyClick) {
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                volUpDown = false
+                state.pressedL = false
+                refreshPadVisuals()
+                releaseLeftPressAtCrosshair()
+                return true
+            }
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                state.pressedR = false
+                refreshPadVisuals()
+                return true
+            }
         }
+        return super.onKeyUp(keyCode, event)
     }
 
-    private fun performPcRightClickAtCursor() {
-        visionView.getNormalizedScreenRect(state, tmpScreen)
-        val cx = state.virtualCursorX
-        val cy = state.virtualCursorY
-        if (tmpScreen.contains(cx, cy) && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
-            val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
-            val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-            streamClient?.sendRightClick(px, py)
-            state.triggerClickFlash(cx, cy, rightClick = true)
-            vibrateClick(strong = true)
+    // --- Hand pinch ONLY activates the BIG [L] and [R] pads on the right side! ---
+    private fun processHandOnClickPads(snap: HandSnapshot) {
+        if (!snap.detected || state.activePanel != ActivePanel.NONE) {
+            if (lastHandPinchOnL) {
+                releaseLeftPressAtCrosshair()
+                state.pressedL = false
+            }
+            lastHandPinchOnL = false
+            lastHandPinchOnR = false
+            state.hoverL = false
+            state.hoverR = false
+            refreshPadVisuals()
+            return
         }
+
+        visionView.mapCamToViewport(snap.cursorX, snap.cursorY, state, tmpViewPt)
+        val screenPxX = tmpViewPt.x * visionView.width
+        val screenPxY = tmpViewPt.y * visionView.height
+
+        val onL = isPointNearView(btnPadLeft, screenPxX, screenPxY, 36f)
+        val onR = isPointNearView(btnPadRight, screenPxX, screenPxY, 36f)
+
+        state.hoverL = onL
+        state.hoverR = onR
+
+        // Pinch on BIG [L] button -> Press/Hold Left Click at center (+) crosshair!
+        if (onL && snap.isPinching && !lastHandPinchOnL) {
+            lastHandPinchOnL = true
+            state.pressedL = true
+            startLeftPressAtCrosshair()
+            vibrate(false)
+        } else if (!snap.isPinching && lastHandPinchOnL) {
+            lastHandPinchOnL = false
+            state.pressedL = false
+            releaseLeftPressAtCrosshair()
+        }
+
+        // Pinch on BIG [R] button -> Instant Right Click at center (+) crosshair!
+        if (onR && snap.isPinching && !lastHandPinchOnR) {
+            lastHandPinchOnR = true
+            state.pressedR = true
+            rightClickAtCrosshair()
+            vibrate(true)
+        } else if (!snap.isPinching && lastHandPinchOnR) {
+            lastHandPinchOnR = false
+            state.pressedR = false
+        }
+
+        refreshPadVisuals()
     }
 
-    private fun performPcDoubleClickAtCursor() {
-        visionView.getNormalizedScreenRect(state, tmpScreen)
-        val cx = state.virtualCursorX
-        val cy = state.virtualCursorY
-        if (tmpScreen.contains(cx, cy) && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
-            val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
-            val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-            streamClient?.sendDoubleClick(px, py)
-            state.triggerClickFlash(cx, cy, rightClick = false)
-            vibrateClick(strong = true)
-        }
+    private fun isPointNearView(view: View, px: Float, py: Float, pad: Float): Boolean {
+        if (view.width <= 0 || view.height <= 0) return false
+        view.getLocationOnScreen(padLocation)
+        val vx = padLocation[0].toFloat()
+        val vy = padLocation[1].toFloat()
+        return px in (vx - pad)..(vx + view.width + pad) &&
+            py in (vy - pad)..(vy + view.height + pad)
     }
 
-    /**
-     * Gaze-to-Select / Dwell Auto-Click:
-     * Hold cursor steady on the PC screen for ~0.8s without pinching -> auto left click!
-     */
+    // --- Optional Auto-Dwell (when enabled in Settings) ---
     private fun processGazeDwell() {
-        if (!state.gazeToSelect || state.activePanel != ActivePanel.NONE ||
-            state.isDraggingPc || state.hand.isPinching || state.hand.isScrollPose
-        ) {
+        if (!state.gazeToSelect || state.activePanel != ActivePanel.NONE || state.isDraggingPc) {
             state.dwellProgress = 0f
             state.dwellStartMs = 0L
             return
         }
-
-        // If no hand detected, center of view acts as gaze pointer (head-aim!)
-        if (!state.handTrackingEnabled || !state.hand.detected) {
-            state.virtualCursorX = 0.5f
-            state.virtualCursorY = 0.5f
-        }
-
-        visionView.getNormalizedScreenRect(state, tmpScreen)
-        val cx = state.virtualCursorX
-        val cy = state.virtualCursorY
-        if (!tmpScreen.contains(cx, cy)) {
+        val coords = getCrosshairPcCoords()
+        if (coords == null) {
             state.dwellProgress = 0f
             state.dwellStartMs = 0L
             state.dwellFired = false
             return
         }
-
-        val moved = hypot((cx - state.dwellAnchorX).toDouble(), (cy - state.dwellAnchorY).toDouble())
+        val moved = hypot((coords.first - state.lastAimPcX).toDouble(), (coords.second - state.lastAimPcY).toDouble())
         val now = SystemClock.elapsedRealtime()
         if (state.dwellStartMs == 0L || moved > 0.025) {
-            state.dwellAnchorX = cx
-            state.dwellAnchorY = cy
+            state.lastAimPcX = coords.first
+            state.lastAimPcY = coords.second
             state.dwellStartMs = now
             state.dwellProgress = 0f
             state.dwellFired = false
@@ -456,158 +638,15 @@ class VisionActivity : AppCompatActivity() {
             if (p >= 1f) {
                 state.dwellFired = true
                 state.dwellProgress = 0f
-                performPcClickAtCursor()
+                streamClient?.sendClick(coords.first, coords.second)
+                state.triggerClickFlash(0.5f, 0.5f, rightClick = false)
+                vibrate(false)
             }
         }
         visionView.postInvalidate()
     }
 
-    private fun runWindowBarAction(action: WindowBarAction) {
-        when (action) {
-            WindowBarAction.CLOSE -> finish()
-            WindowBarAction.BACK -> streamClient?.sendKey("escape")
-            WindowBarAction.RECENTER -> {
-                headTracker?.recenter()
-                state.recenterWindow()
-            }
-            WindowBarAction.SMALLER -> state.adjustWindowSize(-0.07f)
-            WindowBarAction.BIGGER -> state.adjustWindowSize(+0.07f)
-            WindowBarAction.SCROLL_DOWN -> streamClient?.sendScroll(-3f)
-            WindowBarAction.SCROLL_UP -> streamClient?.sendScroll(3f)
-            else -> Unit
-        }
-        vibrateClick(strong = false)
-        visionView.postInvalidate()
-    }
-
-    private fun processHandGesture(snap: HandSnapshot) {
-        if (state.activePanel != ActivePanel.NONE) return
-        if (!snap.detected) {
-            if (state.isDraggingPc) streamClient?.sendUp(0.5f, 0.5f)
-            state.wasPinching = false
-            state.wasRightPinching = false
-            state.isDraggingPc = false
-            state.dragHoldProgress = 0f
-            state.activeTarget = GestureTarget.NONE
-            lastHandAction = WindowBarAction.NONE
-            return
-        }
-
-        visionView.mapHandCursorToPointer(snap.cursorX, snap.cursorY, state, tmpViewPt)
-        val cx = tmpViewPt.x
-        val cy = tmpViewPt.y
-        state.virtualCursorX = cx
-        state.virtualCursorY = cy
-
-        visionView.getNormalizedScreenRect(state, tmpScreen)
-
-        if (snap.isScrollPose) {
-            if (state.isDraggingPc) {
-                streamClient?.sendUp(0.5f, 0.5f)
-                state.isDraggingPc = false
-            }
-            if (abs(snap.scrollDelta) > 0.08f) streamClient?.sendScroll(snap.scrollDelta)
-            state.dragHoldProgress = 0f
-            state.activeTarget = GestureTarget.NONE
-            state.wasPinching = false
-            state.wasRightPinching = false
-            return
-        }
-
-        if (snap.isRightPinching && !state.wasRightPinching) {
-            performPcRightClickAtCursor()
-            state.wasRightPinching = true
-            return
-        }
-        state.wasRightPinching = snap.isRightPinching
-
-        val now = SystemClock.elapsedRealtime()
-        if (snap.isPinching && !state.wasPinching) {
-            state.pinchStartTimeMs = now
-            state.isDraggingPc = false
-            state.dragHoldProgress = 0f
-            state.dragStartCursorX = cx
-            state.dragStartCursorY = cy
-            state.dragStartWinX = state.winOffsetX
-            state.dragStartWinY = state.winOffsetY
-            state.dragStartWinW = state.winWidthFrac
-
-            val hit = visionView.hitTestAction(cx, cy, state)
-            lastHandAction = hit
-            state.activeTarget = when (hit) {
-                WindowBarAction.DRAG_BAR -> GestureTarget.MOVE_BAR
-                WindowBarAction.RESIZE_ARC -> GestureTarget.RESIZE_HANDLE
-                WindowBarAction.PC_SCREEN -> GestureTarget.PC_SCREEN
-                else -> GestureTarget.NONE
-            }
-        } else if (snap.isPinching && state.wasPinching) {
-            when (state.activeTarget) {
-                GestureTarget.MOVE_BAR -> {
-                    state.winOffsetX = (state.dragStartWinX + (cx - state.dragStartCursorX)).coerceIn(-0.42f, 0.42f)
-                    state.winOffsetY = (state.dragStartWinY + (cy - state.dragStartCursorY)).coerceIn(-0.38f, 0.38f)
-                }
-                GestureTarget.RESIZE_HANDLE -> {
-                    val deltaW = (cx - state.dragStartCursorX) * 1.55f
-                    state.winWidthFrac = (state.dragStartWinW + deltaW).coerceIn(0.32f, 0.90f)
-                }
-                GestureTarget.PC_SCREEN -> {
-                    if (tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
-                        val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
-                        val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-                        val heldMs = now - state.pinchStartTimeMs
-                        val moved = hypot((cx - state.dragStartCursorX).toDouble(), (cy - state.dragStartCursorY).toDouble())
-                        if (!state.isDraggingPc) {
-                            state.dragHoldProgress = (heldMs.toFloat() / dragLockThresholdMs.toFloat()).coerceIn(0f, 1f)
-                            if (heldMs >= dragLockThresholdMs || moved > 0.035) {
-                                state.isDraggingPc = true
-                                state.dragHoldProgress = 1f
-                                val ax = ((state.dragStartCursorX - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
-                                val ay = ((state.dragStartCursorY - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-                                streamClient?.sendDown(ax, ay)
-                                vibrateClick(strong = true)
-                            }
-                        } else {
-                            streamClient?.sendMove(px, py)
-                        }
-                    }
-                }
-                GestureTarget.NONE -> Unit
-            }
-        } else if (!snap.isPinching && state.wasPinching) {
-            if (lastHandAction != WindowBarAction.NONE &&
-                lastHandAction != WindowBarAction.PC_SCREEN &&
-                lastHandAction != WindowBarAction.DRAG_BAR &&
-                lastHandAction != WindowBarAction.RESIZE_ARC
-            ) {
-                runWindowBarAction(lastHandAction)
-            } else if (state.activeTarget == GestureTarget.PC_SCREEN && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
-                val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
-                val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-                if (state.isDraggingPc) {
-                    streamClient?.sendUp(px, py)
-                } else {
-                    val ax = ((state.dragStartCursorX - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
-                    val ay = ((state.dragStartCursorY - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-                    streamClient?.sendClick(ax, ay)
-                    state.triggerClickFlash(state.dragStartCursorX, state.dragStartCursorY, rightClick = false)
-                    vibrateClick(strong = false)
-                }
-            }
-            state.isDraggingPc = false
-            state.dragHoldProgress = 0f
-            state.activeTarget = GestureTarget.NONE
-            lastHandAction = WindowBarAction.NONE
-        } else {
-            state.dragHoldProgress = 0f
-            if (tmpScreen.contains(cx, cy) && tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
-                val px = ((cx - tmpScreen.left) / tmpScreen.width()).coerceIn(0f, 1f)
-                val py = ((cy - tmpScreen.top) / tmpScreen.height()).coerceIn(0f, 1f)
-                streamClient?.sendMove(px, py)
-            }
-        }
-        state.wasPinching = snap.isPinching
-    }
-
+    // --- Bottom Window Bar & Direct Screen Touch ---
     private fun handleDirectTouch(action: Int, nx: Float, ny: Float) {
         if (state.activePanel != ActivePanel.NONE) {
             if (action == MotionEvent.ACTION_DOWN) togglePanel(ActivePanel.NONE)
@@ -619,11 +658,9 @@ class VisionActivity : AppCompatActivity() {
             MotionEvent.ACTION_DOWN -> {
                 touchStartX = nx
                 touchStartY = ny
-                touchStartWinX = state.winOffsetX
-                touchStartWinY = state.winOffsetY
+                touchStartAnchorYaw = state.anchorYawDeg
+                touchStartAnchorPitch = state.anchorPitchDeg
                 touchStartWinW = state.winWidthFrac
-                state.virtualCursorX = nx
-                state.virtualCursorY = ny
 
                 touchAction = visionView.hitTestAction(nx, ny, state)
                 when (touchAction) {
@@ -636,25 +673,26 @@ class VisionActivity : AppCompatActivity() {
                         state.triggerClickFlash(nx, ny, rightClick = false)
                         state.activeTarget = GestureTarget.PC_SCREEN
                     }
+                    WindowBarAction.CLOSE -> finish()
+                    WindowBarAction.BACK -> { streamClient?.sendKey("escape"); vibrate(false) }
+                    WindowBarAction.RECENTER -> { state.pinWindowHere(); vibrate(false) }
+                    WindowBarAction.SMALLER -> { state.adjustWindowSize(-0.07f); vibrate(false) }
+                    WindowBarAction.BIGGER -> { state.adjustWindowSize(+0.07f); vibrate(false) }
+                    WindowBarAction.SCROLL_DOWN -> { streamClient?.sendScroll(-3f); vibrate(false) }
+                    WindowBarAction.SCROLL_UP -> { streamClient?.sendScroll(3f); vibrate(false) }
                     WindowBarAction.NONE -> state.activeTarget = GestureTarget.NONE
-                    else -> {
-                        runWindowBarAction(touchAction)
-                        state.activeTarget = GestureTarget.NONE
-                    }
                 }
                 visionView.invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
-                state.virtualCursorX = nx
-                state.virtualCursorY = ny
                 when (touchAction) {
                     WindowBarAction.DRAG_BAR -> {
-                        state.winOffsetX = (touchStartWinX + (nx - touchStartX)).coerceIn(-0.42f, 0.42f)
-                        state.winOffsetY = (touchStartWinY + (ny - touchStartY)).coerceIn(-0.38f, 0.38f)
+                        // Moving the drag pill re-pins the window to a NEW angle in your room!
+                        state.anchorYawDeg = (touchStartAnchorYaw + (nx - touchStartX) * 62f).coerceIn(-120f, 120f)
+                        state.anchorPitchDeg = (touchStartAnchorPitch - (ny - touchStartY) * 38f).coerceIn(-70f, 70f)
                     }
                     WindowBarAction.RESIZE_ARC -> {
-                        val deltaW = (nx - touchStartX) * 1.55f
-                        state.winWidthFrac = (touchStartWinW + deltaW).coerceIn(0.32f, 0.90f)
+                        state.winWidthFrac = (touchStartWinW + (nx - touchStartX) * 1.55f).coerceIn(0.32f, 0.90f)
                     }
                     WindowBarAction.PC_SCREEN -> {
                         if (tmpScreen.width() > 0f && tmpScreen.height() > 0f) {
@@ -685,7 +723,7 @@ class VisionActivity : AppCompatActivity() {
             this, Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (!granted) {
-            state.handStatus = "No camera permission"
+            state.handStatus = "No cam"
             return
         }
 
@@ -696,7 +734,7 @@ class VisionActivity : AppCompatActivity() {
                 bindCamera()
             } catch (t: Throwable) {
                 Log.e("VisionActivity", "Camera init failed", t)
-                state.handStatus = "Camera failed"
+                state.handStatus = "Cam failed"
             }
         }, ContextCompat.getMainExecutor(this))
     }
@@ -733,7 +771,7 @@ class VisionActivity : AppCompatActivity() {
             provider.bindToLifecycle(this, selector, analysis)
         } catch (t: Throwable) {
             Log.e("VisionActivity", "Camera bind failed", t)
-            state.handStatus = "Camera unavailable"
+            state.handStatus = "Cam unavailable"
         }
     }
 
@@ -751,7 +789,7 @@ class VisionActivity : AppCompatActivity() {
             if (upright !== rawBmp) rawBmp.recycle()
 
             state.cameraFrame = upright
-            if (state.handTrackingEnabled && !state.isThermalHot) {
+            if (state.handTriggerEnabled && !state.isThermalHot) {
                 handTracker?.processFrame(upright)
             }
             visionView.postInvalidate()

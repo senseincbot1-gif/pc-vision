@@ -43,89 +43,97 @@ class VrControlState {
     // Display & camera modes
     @Volatile var vrStereoMode: Boolean = false
     @Volatile var useFrontCamera: Boolean = true
-    @Volatile var headLockEnabled: Boolean = false // false = Smooth ultra-stable gyro
+    @Volatile var headLockEnabled: Boolean = false // false = True World-Lock pinned in room!
 
-    // v4 effortless 1-hand control toggles (matching Vision Pro settings style!)
-    @Volatile var handTrackingEnabled: Boolean = true
-    @Volatile var trackpadMode: Boolean = true       // Pointer follows hand in lower zone
-    @Volatile var gazeToSelect: Boolean = true       // Dwell auto-click ring (zero pinch needed!)
-    @Volatile var volumeKeyClick: Boolean = true     // Vol Up = Left Click, Vol Down = Right Click
-    @Volatile var zoomLensEnabled: Boolean = true    // 2x magnifier bubble over tiny PC buttons
+    // v5 effortless sketch control flags:
+    // Center (+) aims via head/camera, Right side big [L] & [R] pads trigger clicks (by finger pinch OR touch OR Vol keys!)
+    @Volatile var handTriggerEnabled: Boolean = true  // Hand pinch on right [L]/[R] pads!
+    @Volatile var gazeToSelect: Boolean = false       // Optional auto-dwell (OFF by default since [L]/[R] is faster!)
+    @Volatile var volumeKeyClick: Boolean = true      // Vol Up = L, Vol Down = R
+    @Volatile var zoomLensEnabled: Boolean = true     // 2x magnifier lens around center (+) crosshair
 
-    // Environment & glass blending (Real world <-> Lake / Moon / Dunes)
+    // Environment & glass blending
     @Volatile var selectedEnv: VirtualEnv = VirtualEnv.REAL
-    @Volatile var envBlend: Float = 0f               // 0f = Real world, 1f = Full environment
-    @Volatile var windowOpacity: Float = 0.90f       // 0.50..1.00
+    @Volatile var envBlend: Float = 0f
+    @Volatile var windowOpacity: Float = 0.92f
 
-    // Floating side panel state
+    // Side panel state
     @Volatile var activePanel: ActivePanel = ActivePanel.NONE
 
-    // Live top status pill metrics
+    // Top full-width status bar metrics (Wi-Fi, Battery, Temp, Date & Time)
+    @Volatile var wifiStatus: String = "Wi-Fi"
     @Volatile var batteryPercent: Int = 100
     @Volatile var tempCelsius: Float = 32f
+    @Volatile var dateText: String = ""
     @Volatile var timeText: String = ""
 
     // Stream & connection state
     @Volatile var connectionStatus: String = "Connecting..."
     @Volatile var isConnected: Boolean = false
-    @Volatile var handStatus: String = "Looking for hand"
+    @Volatile var handStatus: String = "Ready"
     @Volatile var pcWidth: Int = 1920
     @Volatile var pcHeight: Int = 1080
     @Volatile var streamFps: Int = 0
 
     @Volatile var pcFrame: Bitmap? = null
     @Volatile var cameraFrame: Bitmap? = null
-
     @Volatile var hand: HandSnapshot = HandSnapshot()
 
-    // Active pointer in viewport [0..1] coords (driven by hand, gaze center, or touch)
-    @Volatile var virtualCursorX: Float = 0.5f
-    @Volatile var virtualCursorY: Float = 0.5f
+    // In v5, center (+) is always the primary aim reticle on the PC screen
+    @Volatile var aimX: Float = 0.5f
+    @Volatile var aimY: Float = 0.5f
 
-    // Dwell auto-click ring state (0..1)
+    // Live pressed/hover feedback on right-side [L] and [R] buttons
+    @Volatile var hoverL: Boolean = false
+    @Volatile var hoverR: Boolean = false
+    @Volatile var pressedL: Boolean = false
+    @Volatile var pressedR: Boolean = false
+
+    // Dwell ring (optional)
     @Volatile var dwellProgress: Float = 0f
-    @Volatile var dwellAnchorX: Float = 0.5f
-    @Volatile var dwellAnchorY: Float = 0.5f
     @Volatile var dwellStartMs: Long = 0L
     @Volatile var dwellFired: Boolean = false
+    @Volatile var lastAimPcX: Float = -1f
+    @Volatile var lastAimPcY: Float = -1f
 
-    // Floating window pose
-    @Volatile var winOffsetX: Float = 0.03f // slightly right of left floating dock
-    @Volatile var winOffsetY: Float = -0.02f
-    @Volatile var winWidthFrac: Float = 0.68f
+    // World-locked floating PC window anchor (degrees relative to headTracker base!)
+    @Volatile var anchorYawDeg: Float = 0f
+    @Volatile var anchorPitchDeg: Float = 0f
+    @Volatile var winWidthFrac: Float = 0.66f
     @Volatile var winAspect: Float = 16f / 9f
 
-    // Ultra-stable gyro shift
+    // Current smoothed head orientation (from HeadTracker)
     @Volatile var headYawDeg: Float = 0f
     @Volatile var headPitchDeg: Float = 0f
 
     // Active drag/resize state
     @Volatile var activeTarget: GestureTarget = GestureTarget.NONE
-    @Volatile var wasPinching: Boolean = false
-    @Volatile var wasRightPinching: Boolean = false
-    @Volatile var pinchStartTimeMs: Long = 0L
-    @Volatile var dragHoldProgress: Float = 0f
     @Volatile var isDraggingPc: Boolean = false
-    @Volatile var dragStartCursorX: Float = 0f
-    @Volatile var dragStartCursorY: Float = 0f
-    @Volatile var dragStartWinX: Float = 0.03f
-    @Volatile var dragStartWinY: Float = -0.02f
-    @Volatile var dragStartWinW: Float = 0.68f
+    @Volatile var dragStartAnchorX: Float = 0f
+    @Volatile var dragStartAnchorY: Float = 0f
+    @Volatile var dragStartWinW: Float = 0.66f
+    @Volatile var dragStartTouchX: Float = 0f
+    @Volatile var dragStartTouchY: Float = 0f
 
-    // Visual click ripple feedback
+    // Click ripple flash
     @Volatile var clickFlashX: Float = 0.5f
     @Volatile var clickFlashY: Float = 0.5f
     @Volatile var clickFlashTimeMs: Long = 0L
     @Volatile var clickFlashIsRight: Boolean = false
 
-    // Keep thermal guard friendly
+    // Thermal guard
     val isThermalWarm: Boolean get() = tempCelsius >= 41f
     val isThermalHot: Boolean get() = tempCelsius >= 44f
 
-    fun recenterWindow() {
-        winOffsetX = if (vrStereoMode) 0f else 0.03f
-        winOffsetY = -0.02f
-        winWidthFrac = if (vrStereoMode) 0.78f else 0.68f
+    fun pinWindowHere() {
+        anchorYawDeg = headYawDeg
+        anchorPitchDeg = headPitchDeg
+    }
+
+    fun recenterAll() {
+        anchorYawDeg = 0f
+        anchorPitchDeg = 0f
+        winWidthFrac = if (vrStereoMode) 0.78f else 0.66f
     }
 
     fun adjustWindowSize(delta: Float) {

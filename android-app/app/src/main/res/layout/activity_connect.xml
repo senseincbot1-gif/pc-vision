@@ -17,7 +17,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:letterSpacing="0.12"
-            android:text="PC VISION v4"
+            android:text="PC VISION v5"
             android:textColor="#38BDF8"
             android:textSize="32sp"
             android:textStyle="bold" />
