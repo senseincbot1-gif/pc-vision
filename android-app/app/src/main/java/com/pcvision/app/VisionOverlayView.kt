@@ -15,6 +15,7 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.tan
 
 enum class WindowBarAction {
     NONE,
@@ -624,16 +625,41 @@ class VisionOverlayView @JvmOverloads constructor(
             winW = winH * s.winAspect.coerceIn(0.6f, 3.0f)
         }
 
-        // TRUE 1:1 FOV World-Lock: turning head moves window cleanly across the entire FOV & off-screen!
-        val hFovDeg = 60f
-        val vFovDeg = 38f
-        val headShiftX = if (s.headLockEnabled) 0f else -((s.headYawDeg - s.anchorYawDeg) / hFovDeg) * vpW
-        val headShiftY = if (s.headLockEnabled) 0f else ((s.headPitchDeg - s.anchorPitchDeg) / vFovDeg) * vpH
+        // 3D TANGENT-PROJECTION True World-Lock:
+        // Keeps the PC screen glued pixel-for-pixel to a real wall spot as you turn the camera!
+        val dYawRaw = wrapAngle(s.headYawDeg - s.anchorYawDeg)
+        val dYaw = (if (s.invertYaw) -dYawRaw else dYawRaw)
+        val dPitch = s.headPitchDeg - s.anchorPitchDeg
+
+        val headShiftX: Float
+        val headShiftY: Float
+        if (s.headLockEnabled) {
+            headShiftX = 0f
+            headShiftY = 0f
+        } else if (kotlin.math.abs(dYaw) > 78f) {
+            // Far behind user -> park cleanly off-screen so off-screen arrow points back
+            headShiftX = if (dYaw > 0f) -vpW * 2.5f else vpW * 2.5f
+            headShiftY = 0f
+        } else {
+            val hHalfTan = tan(Math.toRadians(31.0)).toFloat() // ~62 deg horizontal camera FOV
+            val vHalfTan = tan(Math.toRadians(19.0)).toFloat() // ~38 deg vertical camera FOV
+            val yawClamped = dYaw.coerceIn(-75f, 75f)
+            val pitchClamped = dPitch.coerceIn(-60f, 60f)
+            headShiftX = -(tan(Math.toRadians(yawClamped.toDouble())).toFloat() / hHalfTan) * (vpW * 0.5f)
+            headShiftY = (tan(Math.toRadians(pitchClamped.toDouble())).toFloat() / vHalfTan) * (vpH * 0.5f)
+        }
 
         val cx = vpX + vpW * 0.5f + headShiftX + eyeParallaxPx
         val cy = vpY + vpH * 0.50f + headShiftY
 
         outScreen.set(cx - winW * 0.5f, cy - winH * 0.5f, cx + winW * 0.5f, cy + winH * 0.5f)
+    }
+
+    private fun wrapAngle(deg: Float): Float {
+        var a = deg
+        while (a > 180f) a -= 360f
+        while (a < -180f) a += 360f
+        return a
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

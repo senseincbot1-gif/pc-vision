@@ -341,6 +341,14 @@
                 android:textSize="13sp" />
 
             <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swSetFlipYaw"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Flip Left/Right Direction"
+                android:textColor="#F1F5F9"
+                android:textSize="13sp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/swSetHand"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

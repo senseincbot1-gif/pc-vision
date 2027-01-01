@@ -158,9 +158,10 @@ class VisionActivity : AppCompatActivity() {
             state.headPitchDeg = pitch
             if (!state.headLockEnabled) {
                 updateMouseFromCenterAim()
-                visionView.postInvalidate()
+                visionView.postInvalidateOnAnimation()
             }
         }
+        state.sensorName = headTracker?.sensorName ?: "None"
 
         // Camera hand tracking ONLY triggers big [L] and [R] buttons on the right side!
         handTracker = HandTracker(
@@ -252,12 +253,28 @@ class VisionActivity : AppCompatActivity() {
 
     private fun refreshPadVisuals() {
         runOnUiThread {
-            val lOn = state.pressedL || state.hoverL
-            val rOn = state.pressedR || state.hoverR
-            btnPadLeft.setBackgroundResource(if (state.pressedL) R.drawable.bg_click_pad_active else R.drawable.bg_click_pad)
-            btnPadRight.setBackgroundResource(if (state.pressedR) R.drawable.bg_click_pad_active else R.drawable.bg_click_pad)
-            btnPadLeft.alpha = if (lOn) 1f else 0.84f
-            btnPadRight.alpha = if (rOn) 1f else 0.84f
+            val lHover = state.hoverL && !state.pressedL
+            val rHover = state.hoverR && !state.pressedR
+            btnPadLeft.setBackgroundResource(
+                if (state.pressedL) R.drawable.bg_click_pad_active else R.drawable.bg_click_pad
+            )
+            btnPadRight.setBackgroundResource(
+                if (state.pressedR) R.drawable.bg_click_pad_active else R.drawable.bg_click_pad
+            )
+            btnPadLeft.text = when {
+                state.pressedL -> "L ●"
+                lHover -> "L ○"
+                else -> "L"
+            }
+            btnPadRight.text = when {
+                state.pressedR -> "R ●"
+                rHover -> "R ○"
+                else -> "R"
+            }
+            btnPadLeft.setTextColor(if (lHover) Color.parseColor("#38BDF8") else Color.WHITE)
+            btnPadRight.setTextColor(if (rHover) Color.parseColor("#FBBF24") else Color.WHITE)
+            btnPadLeft.alpha = if (state.pressedL || lHover) 1f else 0.86f
+            btnPadRight.alpha = if (state.pressedR || rHover) 1f else 0.86f
         }
     }
 
@@ -307,6 +324,13 @@ class VisionActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, checked ->
                 state.headLockEnabled = !checked
                 if (checked) state.pinWindowHere()
+                visionView.invalidate()
+            }
+        }
+        findViewById<MaterialSwitch>(R.id.swSetFlipYaw).apply {
+            isChecked = state.invertYaw
+            setOnCheckedChangeListener { _, checked ->
+                state.invertYaw = checked
                 visionView.invalidate()
             }
         }
@@ -434,7 +458,9 @@ class VisionActivity : AppCompatActivity() {
 
     private fun updateTopBar() {
         val pcState = if (state.isConnected) "PC ${state.streamFps}fps" else "No PC"
-        tvBarWifi.text = "${state.wifiStatus}  •  $pcState"
+        val handTag = if (state.hand.detected) "Hand✓" else "Hand✗"
+        val gyroTag = "${state.sensorName} ${state.headYawDeg.toInt()}°"
+        tvBarWifi.text = "${state.wifiStatus}  •  $pcState  •  $handTag  •  $gyroTag"
 
         val tempStr = String.format(Locale.US, "%.0f°C", state.tempCelsius)
         tvBarBattery.text = if (state.isThermalHot) {
@@ -565,12 +591,15 @@ class VisionActivity : AppCompatActivity() {
             return
         }
 
+        // Generous normalized right-side zones (100% immune to cutouts, DPI, or edge cropping!):
+        // Any hand in the RIGHT 36% of the view triggers L (upper half) or R (lower half)!
         visionView.mapCamToViewport(snap.cursorX, snap.cursorY, state, tmpViewPt)
-        val screenPxX = tmpViewPt.x * visionView.width
-        val screenPxY = tmpViewPt.y * visionView.height
+        val vx = tmpViewPt.x
+        val vy = tmpViewPt.y
 
-        val onL = isPointNearView(btnPadLeft, screenPxX, screenPxY, 36f)
-        val onR = isPointNearView(btnPadRight, screenPxX, screenPxY, 36f)
+        val inRightStrip = vx >= 0.64f
+        val onL = inRightStrip && vy < 0.50f
+        val onR = inRightStrip && vy >= 0.50f
 
         state.hoverL = onL
         state.hoverR = onR

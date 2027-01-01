@@ -15,12 +15,11 @@ import kotlin.math.hypot
 import kotlin.math.sqrt
 
 /**
- * v3 MediaPipe HandLandmarker wrapper focused on reliable capture + rock-solid tap/drag:
- * - Lower detection/tracking thresholds (0.45) so hand stays locked in normal room lighting
- * - 3D (x, y, z) pinch distance so angled/sideways pinches work accurately
- * - Multi-frame debounce (2 frames to pinch, 3 frames to release) -> zero flicker/dropped drags
- * - Palm-stabilized anchor blending when approaching pinch so bending index finger never slips off target
- * - Smooth adaptive cursor + Peace Sign (Index + Middle up) air scroll
+ * v6 Ultra-Responsive MediaPipe HandLandmarker wrapper:
+ * - Lower thresholds (0.35) so hands stay captured cleanly in normal/dim room lighting!
+ * - Accepts BOTH Thumb+Index PINCH *and* simple FIST (closed hand) for effortless L/R triggering!
+ * - Uses palm center as backup position when fingers curl/overlap in a fist.
+ * - Minimal latency (2-frame pinch confirm, 2-frame release) so clicks feel crisp and instant!
  */
 class HandTracker(
     context: Context,
@@ -33,16 +32,10 @@ class HandTracker(
     private var smoothY = 0.5f
     private var initializedCursor = false
 
-    private var debouncedPinching = false
-    private var pinchConfirmCount = 0
-    private var releaseConfirmCount = 0
-
-    private var debouncedRightPinching = false
-    private var rightPinchConfirm = 0
-    private var rightReleaseConfirm = 0
-
-    private var missingFrameCount = 0
-    private var lastScrollY: Float? = null
+    private var debouncedTrigger = false
+    private var triggerConfirm = 0
+    private var releaseConfirm = 0
+    private var missingFrames = 0
     private var lastSentTimeMs = 0L
 
     init {
@@ -55,9 +48,9 @@ class HandTracker(
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.LIVE_STREAM)
                 .setNumHands(1)
-                .setMinHandDetectionConfidence(0.45f)
-                .setMinHandPresenceConfidence(0.45f)
-                .setMinTrackingConfidence(0.45f)
+                .setMinHandDetectionConfidence(0.35f)
+                .setMinHandPresenceConfidence(0.35f)
+                .setMinTrackingConfidence(0.35f)
                 .setResultListener { result: HandLandmarkerResult, _ ->
                     handleResult(result)
                 }
@@ -92,21 +85,17 @@ class HandTracker(
     private fun handleResult(result: HandLandmarkerResult) {
         val hands = result.landmarks()
         if (hands.isEmpty() || hands[0].size < 21) {
-            missingFrameCount++
-            // Hold state briefly for 2 frames so momentary occlusion doesn't drop a drag
-            if (missingFrameCount >= 3) {
-                debouncedPinching = false
-                debouncedRightPinching = false
-                pinchConfirmCount = 0
-                releaseConfirmCount = 0
-                rightPinchConfirm = 0
-                rightReleaseConfirm = 0
-                lastScrollY = null
+            missingFrames++
+            if (missingFrames >= 4) {
+                debouncedTrigger = false
+                triggerConfirm = 0
+                releaseConfirm = 0
+                initializedCursor = false
                 onResult(HandSnapshot(detected = false))
             }
             return
         }
-        missingFrameCount = 0
+        missingFrames = 0
 
         val lm = hands[0]
         val points = ArrayList<PointF>(21)
@@ -116,151 +105,84 @@ class HandTracker(
 
         val wrist = lm[0]
         val thumbTip = lm[4]
-        val indexPip = lm[6]
+        val indexMcp = lm[5]
         val indexTip = lm[8]
         val middleMcp = lm[9]
-        val middlePip = lm[10]
         val middleTip = lm[12]
-        val ringPip = lm[14]
         val ringTip = lm[16]
-        val pinkyPip = lm[18]
         val pinkyTip = lm[20]
 
         val handScale = dist3(
             wrist.x(), wrist.y(), wrist.z(),
             middleMcp.x(), middleMcp.y(), middleMcp.z()
-        ).coerceAtLeast(0.06f)
+        ).coerceAtLeast(0.05f)
 
-        // 3D pinch ratios (much better when hand tilts slightly!)
-        val leftRatio = dist3(
+        // 1. Thumb + Index pinch ratio (generous threshold so angled pinches never miss!)
+        val pinchRatio = dist3(
             thumbTip.x(), thumbTip.y(), thumbTip.z(),
             indexTip.x(), indexTip.y(), indexTip.z()
         ) / handScale
 
-        val rightRatio = dist3(
-            thumbTip.x(), thumbTip.y(), thumbTip.z(),
-            middleTip.x(), middleTip.y(), middleTip.z()
-        ) / handScale
+        // 2. Simple FIST detection (average distance of 4 fingertips to palm center!)
+        val palmX = (wrist.x() + indexMcp.x() + middleMcp.x()) / 3f
+        val palmY = (wrist.y() + indexMcp.y() + middleMcp.y()) / 3f
+        val avgTipToPalm = (
+            dist2(indexTip.x(), indexTip.y(), palmX, palmY) +
+                dist2(middleTip.x(), middleTip.y(), palmX, palmY) +
+                dist2(ringTip.x(), ringTip.y(), palmX, palmY) +
+                dist2(pinkyTip.x(), pinkyTip.y(), palmX, palmY)
+            ) / 4f
+        val isFist = (avgTipToPalm / handScale) < 0.85f
 
-        // Peace sign scroll pose
-        val indexUp = indexTip.y() < indexPip.y() - handScale * 0.14f
-        val middleUp = middleTip.y() < middlePip.y() - handScale * 0.14f
-        val ringCurled = ringTip.y() > ringPip.y() - handScale * 0.05f
-        val pinkyCurled = pinkyTip.y() > pinkyPip.y() - handScale * 0.05f
-        val fingersApart = dist2(indexTip.x(), indexTip.y(), middleTip.x(), middleTip.y()) > handScale * 0.25f
+        val isPinch = if (debouncedTrigger) pinchRatio < 0.56f else pinchRatio < 0.42f
+        val rawTriggered = isPinch || isFist
 
-        val isScrollPose = indexUp && middleUp && ringCurled && pinkyCurled &&
-            fingersApart && leftRatio > 0.56f && rightRatio > 0.56f
-
-        // Debounced Left Pinch (Thumb + Index)
-        val rawLeftPinch = if (debouncedPinching) leftRatio < 0.48f else leftRatio < 0.34f
-        if (isScrollPose) {
-            debouncedPinching = false
-            pinchConfirmCount = 0
-            releaseConfirmCount = 0
-        } else if (rawLeftPinch) {
-            pinchConfirmCount++
-            releaseConfirmCount = 0
-            if (!debouncedPinching && pinchConfirmCount >= 2) {
-                debouncedPinching = true
+        if (rawTriggered) {
+            triggerConfirm++
+            releaseConfirm = 0
+            if (!debouncedTrigger && triggerConfirm >= 2) {
+                debouncedTrigger = true
             }
         } else {
-            releaseConfirmCount++
-            pinchConfirmCount = 0
-            if (debouncedPinching && releaseConfirmCount >= 3) {
-                debouncedPinching = false
+            releaseConfirm++
+            triggerConfirm = 0
+            if (debouncedTrigger && releaseConfirm >= 2) {
+                debouncedTrigger = false
             }
         }
 
-        // Debounced Right Pinch (Thumb + Middle)
-        val rawRightPinch = if (debouncedRightPinching) rightRatio < 0.44f else rightRatio < 0.31f
-        if (isScrollPose || debouncedPinching) {
-            debouncedRightPinching = false
-            rightPinchConfirm = 0
-            rightReleaseConfirm = 0
-        } else if (rawRightPinch) {
-            rightPinchConfirm++
-            rightReleaseConfirm = 0
-            if (!debouncedRightPinching && rightPinchConfirm >= 2) {
-                debouncedRightPinching = true
-            }
-        } else {
-            rightReleaseConfirm++
-            rightPinchConfirm = 0
-            if (debouncedRightPinching && rightReleaseConfirm >= 3) {
-                debouncedRightPinching = false
-            }
-        }
-
-        val pinchProgress = ((0.68f - leftRatio) / (0.68f - 0.34f)).coerceIn(0f, 1f)
-
-        // Blend midpoint slightly with indexTip during pinch so bending finger doesn't pull cursor down
-        val aimX = if (debouncedPinching || pinchProgress > 0.6f) {
-            indexTip.x() * 0.45f + thumbTip.x() * 0.35f + indexPip.x() * 0.20f
-        } else {
-            indexTip.x() * 0.85f + indexPip.x() * 0.15f
-        }.coerceIn(0f, 1f)
-
-        val aimY = if (debouncedPinching || pinchProgress > 0.6f) {
-            indexTip.y() * 0.45f + thumbTip.y() * 0.35f + indexPip.y() * 0.20f
-        } else {
-            indexTip.y() * 0.85f + indexPip.y() * 0.15f
-        }.coerceIn(0f, 1f)
+        // Use indexTip when open, palm center blended when making a fist so dot never jumps off L/R pad!
+        val aimX = if (isFist) palmX else (indexTip.x() * 0.7f + palmX * 0.3f)
+        val aimY = if (isFist) palmY else (indexTip.y() * 0.7f + palmY * 0.3f)
 
         if (!initializedCursor) {
             smoothX = aimX
             smoothY = aimY
             initializedCursor = true
         } else {
-            val moveDist = dist2(aimX, aimY, smoothX, smoothY)
-            var alpha = when {
-                moveDist < 0.009f -> 0.12f
-                moveDist < 0.035f -> 0.26f
-                else -> 0.50f
-            }
-            // Freeze cursor slightly right before pinch completes so tap hits exact pixel!
-            if (pinchProgress > 0.58f && !debouncedPinching && moveDist < 0.055f) {
-                alpha *= 0.22f
-            }
-            smoothX += (aimX - smoothX) * alpha
-            smoothY += (aimY - smoothY) * alpha
+            smoothX += (aimX - smoothX) * 0.45f
+            smoothY += (aimY - smoothY) * 0.45f
         }
 
-        // Scroll delta from peace sign movement
-        var scrollDelta = 0f
-        if (isScrollPose) {
-            val midY = (indexTip.y() + middleTip.y()) * 0.5f
-            val prev = lastScrollY
-            if (prev != null) {
-                val dy = prev - midY
-                if (abs(dy) > 0.006f) {
-                    scrollDelta = (dy * 18f).coerceIn(-4f, 4f)
-                }
-            }
-            lastScrollY = midY
-        } else {
-            lastScrollY = null
-        }
-
+        val pinchProgress = ((0.75f - pinchRatio) / (0.75f - 0.42f)).coerceIn(0f, 1f)
         val label = when {
-            isScrollPose -> "SCROLL"
-            debouncedPinching -> "PINCH"
-            debouncedRightPinching -> "RIGHT"
-            pinchProgress > 0.62f -> "READY"
-            else -> "AIM"
+            isFist -> "FIST CLICK"
+            debouncedTrigger -> "PINCH"
+            pinchProgress > 0.55f -> "READY"
+            else -> "HAND OK"
         }
 
         onResult(
             HandSnapshot(
                 detected = true,
                 landmarks = points,
-                cursorX = smoothX,
-                cursorY = smoothY,
-                isPinching = debouncedPinching,
-                isRightPinching = debouncedRightPinching,
-                isScrollPose = isScrollPose,
-                scrollDelta = scrollDelta,
-                pinchRatio = leftRatio,
+                cursorX = smoothX.coerceIn(0f, 1f),
+                cursorY = smoothY.coerceIn(0f, 1f),
+                isPinching = debouncedTrigger,
+                isRightPinching = false,
+                isScrollPose = false,
+                scrollDelta = 0f,
+                pinchRatio = pinchRatio,
                 pinchProgress = pinchProgress,
                 gestureLabel = label
             )
@@ -274,7 +196,7 @@ class HandTracker(
     private fun dist3(x1: Float, y1: Float, z1: Float, x2: Float, y2: Float, z2: Float): Float {
         val dx = x2 - x1
         val dy = y2 - y1
-        val dz = (z2 - z1) * 0.6f
+        val dz = (z2 - z1) * 0.55f
         return sqrt((dx * dx + dy * dy + dz * dz).toDouble()).toFloat()
     }
 

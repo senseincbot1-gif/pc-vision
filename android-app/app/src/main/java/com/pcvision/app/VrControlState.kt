@@ -44,6 +44,8 @@ class VrControlState {
     @Volatile var vrStereoMode: Boolean = false
     @Volatile var useFrontCamera: Boolean = true
     @Volatile var headLockEnabled: Boolean = false // false = True World-Lock pinned in room!
+    @Volatile var invertYaw: Boolean = false       // Debug flip toggle just in case a phone swaps axis
+    @Volatile var sensorName: String = "Sensor"
 
     // v5 effortless sketch control flags:
     // Center (+) aims via head/camera, Right side big [L] & [R] pads trigger clicks (by finger pinch OR touch OR Vol keys!)
